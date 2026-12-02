@@ -29,18 +29,51 @@ const MODULES_CFG = path.join(HERE, "modules.config.json");
 const RECONCILE_CFG = path.join(HERE, "reconcile.config.json");
 const PROGRESS = path.join(REPO, "orchestrator", "progress.json");
 const CONTEXT_PLAN = path.join(HERE, "context-plan.mjs");
+const DEFAULT_MAX_BYTES = 24 * 1024;
+const MODULES_WARN_BYTES = 512 * 1024;
 
 // ---------- 参数 ----------
-const argv = process.argv.slice(2);
-const taskId = argv.find((a) => !a.startsWith("--"));
-let outPath = null;
-const outIdx = argv.indexOf("--out");
-if (outIdx !== -1) outPath = argv[outIdx + 1] ?? null;
-
-if (!taskId) {
-  console.error("用法:node context-compile.mjs <task-id> [--out <path>]");
+function usageError(message) {
+  console.error(message);
+  console.error("用法:node context-compile.mjs <task-id> [--out <path>] [--stats-json [<path>]] [--max-bytes <n>] [--strict-budget]");
   process.exit(1);
 }
+
+function parseArgs(argv) {
+  const options = { taskId: null, outPath: null, statsJson: null, maxBytes: DEFAULT_MAX_BYTES, strictBudget: false };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--out" || arg === "--max-bytes") {
+      const value = argv[++i];
+      if (!value || value.startsWith("--")) usageError(arg + " 缺少参数");
+      if (arg === "--out") {
+        options.outPath = value;
+      } else {
+        const bytes = Number(value);
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(bytes) || bytes < 1) {
+          usageError("--max-bytes 必须是正整数");
+        }
+        options.maxBytes = bytes;
+      }
+    } else if (arg === "--stats-json") {
+      const next = argv[i + 1];
+      options.statsJson = options.taskId && next && !next.startsWith("--") ? argv[++i] : "-";
+    } else if (arg.startsWith("--stats-json=")) {
+      options.statsJson = arg.slice("--stats-json=".length);
+      if (!options.statsJson) usageError("--stats-json= 缺少路径");
+    } else if (arg === "--strict-budget") {
+      options.strictBudget = true;
+    } else if (!arg.startsWith("--") && !options.taskId) {
+      options.taskId = arg;
+    } else {
+      usageError("无法识别参数：" + arg);
+    }
+  }
+  if (!options.taskId) usageError("缺少 task-id");
+  return options;
+}
+
+const { taskId, outPath, statsJson, maxBytes, strictBudget } = parseArgs(process.argv.slice(2));
 
 // ---------- 读看板 ----------
 if (!fs.existsSync(BACKLOG)) {
@@ -463,7 +496,7 @@ function executionEnvironmentSection(controls) {
 
 function placementSection(controls) {
   const forbidden = controls.writeSet.length
-    ? `不得触碰 write_set 之外的路径；当前允许范围仅为 ${controls.writeSet.map((item) => `\`${item}\``).join("、")}`
+    ? "不得触碰下方 write_set 之外的路径"
     : "read-only：不应触碰任何写路径";
   return [
     `1. **谁拥有**：任务绑定 \`${controls.moduleIds.join(", ")}\`；当前步骤 \`${controls.currentStep}\`。`,
@@ -498,6 +531,7 @@ function contextReadPlan(currentStep) {
       parsed.schema !== "product-to-code-orchestrator/context-plan@2"
       || !Array.isArray(parsed.required_reads)
       || !Array.isArray(parsed.required_project_reads)
+      || !Array.isArray(parsed.packs)
       || typeof parsed.read_root !== "string"
       || !parsed.read_root
       || parsed.step !== currentStep
@@ -507,6 +541,7 @@ function contextReadPlan(currentStep) {
     return {
       reads: parsed.required_reads,
       projectReads: parsed.required_project_reads,
+      packCount: parsed.packs.length,
       readRoot: parsed.read_root,
       compatibilityMode: parsed.compatibility_mode === true,
       diagnostic: typeof parsed.diagnostic === "string" ? parsed.diagnostic : null,
@@ -539,9 +574,19 @@ const controls = taskControls();
 const contextPlan = contextReadPlan(controls.currentStep);
 const contextReads = contextPlan.reads;
 const projectContextReads = contextPlan.projectReads;
+const contextMode = contextPlan.compatibilityMode ? "compat-full" : "adaptive";
+
+if (contextPlan.compatibilityMode) {
+  console.error(`⚠ ${taskId}：reconcile.config.json 缺少 context_policy，已退化为 compat-full，加载全部 ${contextPlan.packCount} 个 Pack。`);
+  console.error('  在 reconcile.config.json 添加 "context_policy": { "mode": "adaptive", "project_packs": [] } 可启用按需读取。');
+}
+const modulesBytes = fs.statSync(MODULES_CFG, { throwIfNoEntry: false })?.size;
+if (modulesBytes > MODULES_WARN_BYTES) {
+  console.error(`⚠ ${rel(MODULES_CFG)} 为 ${modulesBytes} 字节，超过 ${MODULES_WARN_BYTES} 字节。建议核对依赖后归档已结单模块。`);
+}
 
 // ---------- 组装 Packet(确定性:同仓库状态重跑逐字节相同,禁时间戳) ----------
-const packet = `# Task Packet · ${taskId}
+const packetCore = `# Task Packet · ${taskId}
 
 > 由 \`orchestrator/process/context-compile.mjs\` 确定性生成 —— 同一仓库状态重跑逐字节相同。
 > read_set、write_set 与验收命令只来自本任务绑定；不得手工扩成其他任务的范围。
@@ -622,10 +667,67 @@ ${parallelWorkerConstraints(controls)}
 - BACKLOG.md sha256(前 12 位):\`${backlogSha}\`
 `;
 
+// 正文计量不包含摘要本身；JSON 与预算门禁计量最终 UTF-8 文件。
+function measurePacket(markdown) {
+  const bytes = Buffer.byteLength(markdown, "utf8");
+  return {
+    packet_bytes: bytes,
+    line_count: markdown.split("\n").length - 1, // 两种 Markdown 均以 LF 结尾。
+    estimated_tokens: Math.ceil(bytes / 4),
+  };
+}
+
+const core = measurePacket(packetCore);
+const counts = {
+  context_mode: contextMode,
+  required_reads_count: contextReads.length,
+  required_project_reads_count: projectContextReads.length,
+  write_set_count: controls.writeSet.length,
+  read_set_count: controls.readSet.length,
+};
+const packet = packetCore + `
+### 上下文预算
+
+- 核心正文（除本节）｜UTF-8 ${core.packet_bytes} 字节 · ${core.line_count} 行 · 估算 ${core.estimated_tokens} tokens（字节数 ÷ 4，向上取整）
+- 读取模式 ${counts.context_mode}｜规则路径 ${counts.required_reads_count} · 项目权威路径 ${counts.required_project_reads_count} · write_set ${counts.write_set_count} · read_set ${counts.read_set_count}
+`;
+const packetSize = measurePacket(packet);
+const stats = {
+  schema: "product-to-code-orchestrator/task-packet-stats@1",
+  task_id: taskId,
+  step: controls.currentStep,
+  ...packetSize,
+  ...counts,
+  max_bytes: maxBytes,
+  budget_exceeded: packetSize.packet_bytes > maxBytes,
+};
+const statsOutput = statsJson ? JSON.stringify(stats, null, 2) + "\n" : null;
+if (stats.budget_exceeded) {
+  console.error(`⚠ ${taskId}：Task Packet 为 ${stats.packet_bytes} 字节，超过 --max-bytes ${maxBytes}。建议拆分任务或归档无关输入，保持精确路径边界。`);
+}
+
 // ---------- 落盘 ----------
-const target = outPath
-  ? path.resolve(process.cwd(), outPath)
-  : path.join(REPO, "orchestrator", "context", `${taskId}.md`);
-fs.mkdirSync(path.dirname(target), { recursive: true });
-fs.writeFileSync(target, packet);
-console.log(`✓ Task Packet 已生成 → ${rel(target)}`);
+if (stats.budget_exceeded && strictBudget) {
+  console.error("✗ --strict-budget 已阻止写入，本次没有生成 Task Packet。");
+  process.exitCode = 2;
+} else {
+  const target = outPath
+    ? path.resolve(outPath)
+    : path.join(REPO, "orchestrator", "context", `${taskId}.md`);
+  const statsPath = statsJson && statsJson !== "-" ? path.resolve(statsJson) : null;
+  if (statsPath === target) usageError("--stats-json 与 Packet 必须使用不同路径");
+
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, packet);
+  if (statsPath) {
+    const packetFile = fs.statSync(target);
+    const statsFile = fs.statSync(statsPath, { throwIfNoEntry: false });
+    if (statsFile && packetFile.dev === statsFile.dev && packetFile.ino === statsFile.ino) {
+      usageError("--stats-json 与 Packet 必须使用不同文件");
+    }
+    fs.mkdirSync(path.dirname(statsPath), { recursive: true });
+    fs.writeFileSync(statsPath, statsOutput);
+  }
+  if (statsJson !== "-") console.log(`✓ Task Packet 已生成 → ${rel(target)}`);
+}
+if (statsJson === "-") process.stdout.write(statsOutput);

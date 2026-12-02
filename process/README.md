@@ -40,6 +40,19 @@
 
 历史欠账基线只隔离被绑定的任务或事件前缀，不授权新变化。新的哈希、事件、范围或租约仍需通过检查，不能使无关就绪任务承担全仓阻塞。
 
+## Task Packet 预算与诊断
+
+在产品项目根目录运行以下命令。`--stats-json` 将 JSON 诊断输出到 stdout，警告走 stderr。传入 `--stats-json <path>` 可在成功编译时将诊断写到指定文件。两个输出路径均相对于当前目录。
+
+```bash
+node orchestrator/process/context-compile.mjs T-001 --stats-json
+node orchestrator/process/context-compile.mjs T-001 --max-bytes 24576 --strict-budget --stats-json
+```
+
+默认超过 24 KiB 时告警并继续生成。启用 `--strict-budget` 后超限退出 2，保留已有 Packet，诊断仍可通过 stdout 读取。JSON 的 `packet_bytes` 和 `line_count` 计量完整 Markdown。Packet 内的摘要计量核心正文，排除摘要本身。两处均用 UTF-8 字节数除以 4 并向上取整来估算 Token，所指向的文件正文与模型实际用量另行计量。
+
+旧项目缺少 `context_policy` 时会提示 `compat-full`。将 `"context_policy": { "mode": "adaptive", "project_packs": [] }` 加入 `reconcile.config.json` 可启用按需读取。`modules.config.json` 超过 512 KiB 时会提示核对依赖并归档已结单模块。
+
 ## 快速审计与完整验证
 
 `reconcile --profile quick --read-only` 用于日常核对、初始化、更新和 CI 的治理步骤：保留阶段、收据、结构、范围与知识层检查，不执行项目任意 lesson shell、资产示例或跨项目 fresh verification，不写运行记录。输出会明确列出这些缺口，不能充当产品全量验证或发布通过证据。`--read-only` 也会约束 full，不能与 `--consolidate` / `--anti-check` 同用。

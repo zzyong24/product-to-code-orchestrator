@@ -54,10 +54,10 @@ function fixture(t, {
   return root;
 }
 
-function run(root, taskId) {
+function run(root, taskId, ...args) {
   return spawnSync(
     process.execPath,
-    [path.join(root, "orchestrator", "process", "context-compile.mjs"), taskId],
+    [path.join(root, "orchestrator", "process", "context-compile.mjs"), taskId, ...args],
     { cwd: root, encoding: "utf8" },
   );
 }
@@ -436,4 +436,149 @@ test("legacy interactive compatibility never turns a missing verify into a Packe
   const result = run(root, "T-LEGACY");
   assert.notEqual(result.status, 0);
   assert.match(result.stderr + result.stdout, /verify|\u9a8c\u8bc1/i);
+});
+
+test("Task Packet and JSON stats are byte-for-byte deterministic and report exact UTF-8 size", (t) => {
+  const modules = strictModules();
+  modules.modules.alpha.context_packs = ["ui"];
+  const root = fixture(t, { modules, progress: strictProgress() });
+  fs.writeFileSync(path.join(root, "PAGE_SPEC.md"), "# 界面契约\n");
+  const first = run(root, "T-A", "--stats-json");
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.stderr, "");
+  const packet = packetAt(root, "T-A");
+  const stats = JSON.parse(first.stdout);
+  const [core] = packet.split("\n### 上下文预算\n");
+  const [rules, project] = core.split("## 4. 上下文读取计划\n")[1]
+    .split("\n## 5.")[0].split("项目权威（项目根相对路径）：");
+  const packetBytes = Buffer.byteLength(packet, "utf8");
+  const coreBytes = Buffer.byteLength(core, "utf8");
+  assert.ok(packetBytes > packet.length);
+  assert.deepEqual(stats, {
+    schema: "product-to-code-orchestrator/task-packet-stats@1",
+    task_id: "T-A",
+    step: "implementation",
+    packet_bytes: packetBytes,
+    line_count: packet.split("\n").length - 1,
+    estimated_tokens: Math.ceil(packetBytes / 4),
+    context_mode: "adaptive",
+    required_reads_count: rules.match(/^- /gm).length,
+    required_project_reads_count: project.match(/^- /gm).length,
+    write_set_count: 1,
+    read_set_count: 1,
+    max_bytes: 24576,
+    budget_exceeded: false,
+  });
+  assert.equal(stats.required_project_reads_count, 1);
+  assert.ok(packet.includes(`UTF-8 ${coreBytes} 字节 · ${core.split("\n").length - 1} 行 · 估算 ${Math.ceil(coreBytes / 4)} tokens`));
+
+  const second = run(root, "T-A", "--stats-json");
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(second.stdout, first.stdout);
+  assert.equal(packetAt(root, "T-A"), packet);
+
+  const saved = run(root, "T-A", "--out", "packets/custom.md", "--stats-json", "metrics/task.json");
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.match(saved.stdout, /Task Packet 已生成/);
+  assert.equal(fs.readFileSync(path.join(root, "metrics/task.json"), "utf8"), first.stdout);
+  assert.equal(fs.readFileSync(path.join(root, "packets/custom.md"), "utf8"), packet);
+});
+
+test("budget warning keeps every distinct exact path and the default remains soft", (t) => {
+  const modules = strictModules();
+  const writes = Array.from({ length: 350 }, (_, i) => `src/精确路径/write-${i}.mjs`);
+  const reads = Array.from({ length: 350 }, (_, i) => `contracts/精确路径/read-${i}.json`);
+  modules.modules.alpha.write_set = [...writes, writes[0]];
+  modules.modules.alpha.read_set = [...reads, reads[0]];
+  const root = fixture(t, { modules, progress: strictProgress() });
+
+  const result = run(root, "T-A", "--stats-json");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /超过 --max-bytes 24576.*拆分任务.*归档/);
+  const stats = JSON.parse(result.stdout);
+  assert.equal(stats.budget_exceeded, true);
+  assert.equal(stats.write_set_count, writes.length);
+  assert.equal(stats.read_set_count, reads.length);
+  const packet = packetAt(root, "T-A");
+  const pathsInPacket = packet.split("\n").filter((line) => /^- `(?:src|contracts)\//.test(line));
+  assert.deepEqual(pathsInPacket, [...reads, ...writes].map((entry) => `- \`${entry}\``));
+
+  const customLimit = run(root, "T-A", "--max-bytes", "1024");
+  assert.equal(customLimit.status, 0, customLimit.stderr);
+  assert.match(customLimit.stderr, /超过 --max-bytes 1024/);
+  assert.equal(packetAt(root, "T-A"), packet);
+});
+
+test("strict budget rejects one byte over the limit without creating or overwriting files", (t) => {
+  const root = fixture(t, { modules: strictModules(), progress: strictProgress() });
+  const original = run(root, "T-A", "--stats-json");
+  assert.equal(original.status, 0, original.stderr);
+  const bytes = JSON.parse(original.stdout).packet_bytes;
+  const packet = packetAt(root, "T-A");
+  const priorPacket = "# Previously generated packet\n";
+  fs.writeFileSync(path.join(root, "orchestrator", "context", "T-A.md"), priorPacket);
+  const over = String(bytes - 1);
+
+  const rejected = run(root, "T-A", "--strict-budget", "--max-bytes", over, "--stats-json");
+  assert.equal(rejected.status, 2, rejected.stderr);
+  assert.match(rejected.stderr, /--strict-budget.*阻止写入/);
+  const stats = JSON.parse(rejected.stdout);
+  assert.equal(stats.packet_bytes, bytes);
+  assert.equal(stats.budget_exceeded, true);
+  assert.equal(packetAt(root, "T-A"), priorPacket);
+
+  const missing = run(root, "T-A", "--strict-budget", "--max-bytes", over,
+    "--out", "blocked/task.md", "--stats-json", "blocked/task.json");
+  assert.equal(missing.status, 2, missing.stderr);
+  assert.equal(fs.existsSync(path.join(root, "blocked")), false);
+
+  const exact = run(root, "T-A", "--strict-budget", "--max-bytes", String(bytes), "--stats-json");
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.equal(exact.stderr, "");
+  assert.equal(JSON.parse(exact.stdout).budget_exceeded, false);
+  assert.equal(packetAt(root, "T-A"), packet);
+});
+
+test("invalid byte budgets fail before writing a Task Packet", (t) => {
+  const root = fixture(t, { modules: strictModules(), progress: strictProgress() });
+  for (const args of [[], ["0"], ["-1"], ["2.5"], ["1e4"], ["9007199254740992"]]) {
+    const result = run(root, "T-A", "--max-bytes", ...args);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /--max-bytes.*(?:缺少参数|正整数)/);
+  }
+  assert.equal(fs.existsSync(path.join(root, "orchestrator", "context")), false);
+});
+
+test("legacy context policy emits an actionable compat-full warning on stderr", (t) => {
+  const root = fixture(t, { modules: strictModules(), progress: strictProgress() });
+  const configPath = path.join(root, "orchestrator", "process", "reconcile.config.json");
+  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  delete config.context_policy;
+  const legacyConfig = JSON.stringify(config);
+  fs.writeFileSync(configPath, legacyConfig);
+
+  const result = run(root, "T-A", "--stats-json");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /reconcile\.config\.json.*compat-full.*全部 19 个 Pack/);
+  assert.match(result.stderr, /"context_policy": \{ "mode": "adaptive", "project_packs": \[\] \}/);
+  assert.equal(JSON.parse(result.stdout).context_mode, "compat-full");
+  assert.match(packetAt(root, "T-A"), /读取模式：compat-full/);
+  assert.equal(fs.readFileSync(configPath, "utf8"), legacyConfig);
+});
+
+test("modules.config.json size warning uses a 512 KiB boundary without changing configuration", (t) => {
+  const root = fixture(t, { modules: strictModules(), progress: strictProgress() });
+  const configPath = path.join(root, "orchestrator", "process", "modules.config.json");
+  const limit = 512 * 1024;
+  fs.appendFileSync(configPath, " ".repeat(limit - fs.statSync(configPath).size));
+  const exact = run(root, "T-A");
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.equal(exact.stderr, "");
+
+  fs.appendFileSync(configPath, " ");
+  const large = run(root, "T-A", "--stats-json");
+  assert.equal(large.status, 0, large.stderr);
+  assert.match(large.stderr, /modules\.config\.json 为 524289 字节，超过 524288 字节.*归档已结单模块/);
+  assert.equal(JSON.parse(large.stdout).budget_exceeded, false);
+  assert.equal(fs.statSync(configPath).size, limit + 1);
 });
