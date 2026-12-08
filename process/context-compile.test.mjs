@@ -461,6 +461,7 @@ test("Task Packet and JSON stats are byte-for-byte deterministic and report exac
     packet_bytes: packetBytes,
     line_count: packet.split("\n").length - 1,
     estimated_tokens: Math.ceil(packetBytes / 4),
+    packet_mode: "modules",
     context_mode: "adaptive",
     required_reads_count: rules.match(/^- /gm).length,
     required_project_reads_count: project.match(/^- /gm).length,

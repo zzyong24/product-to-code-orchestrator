@@ -49,7 +49,7 @@ const file = process.argv[2];
 const escaped = process.env.MODULE_NAME_VALUE;
 const id = process.env.FEAT_ID_VALUE;
 let text = fs.readFileSync(file, 'utf8');
-text = text.replaceAll('<模块名>', escaped).replaceAll('FEAT-xxx', id);
+text = text.replaceAll('<模块名>', escaped).replaceAll('FEAT-xxx', id).replaceAll('../<slug>/', './');
 fs.writeFileSync(file, text);
 NODE
   echo "✓ docs/features/$SLUG/$part.md"

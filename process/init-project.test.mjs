@@ -528,3 +528,72 @@ test("updating core hooks retains every historical backup and the latest custom 
     assert.equal(fs.readFileSync(hook, "utf8"), fs.readFileSync(path.join(SKILL, "templates/hooks/session-start.sh"), "utf8"));
   }
 });
+
+test("non-git Java project auto-inits git, generates README index, strips jargon, detects only java rules, and compiles relative S-class packet", (t) => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "init-project-java-s-"));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const target = path.join(parent, "java-app");
+  fs.mkdirSync(target, { recursive: true });
+  fs.writeFileSync(path.join(target, "pom.xml"), "<project></project>\n");
+
+  const initRes = run([target, "--triage", "S", "--topology", "single", "--name", "JavaDemo"]);
+  assert.equal(initRes.status, 0, initRes.stderr + initRes.stdout);
+  assert.equal(fs.existsSync(path.join(target, ".git")), true, "should auto-init git");
+
+  const readme = fs.readFileSync(path.join(target, "README.md"), "utf8");
+  assert.match(readme, /# JavaDemo/);
+  assert.match(readme, /仓库地图/);
+
+  const backlog = fs.readFileSync(path.join(target, "BACKLOG.md"), "utf8");
+  assert.doesNotMatch(backlog, /strict-receipts-migrate|receipt_policy|PASS\[REV:/);
+
+  const agents = fs.readFileSync(path.join(target, "AGENTS.md"), "utf8");
+  assert.doesNotMatch(agents, /<path-to-product-spec>|<path-to-PRODUCT_VOCABULARY\.md>/);
+
+  const manifest = fs.readFileSync(path.join(target, "orchestrator", "ARTIFACT_MANIFEST.yaml"), "utf8");
+  assert.doesNotMatch(manifest, /artifact_root:\s*"<path>"/);
+
+  const gitignore = fs.readFileSync(path.join(target, ".gitignore"), "utf8");
+  assert.match(gitignore, /orchestrator\/context\//);
+
+  const plan = spawnSync(process.execPath, [path.join(target, "orchestrator/process/context-plan.mjs"), "--root", target, "--json"], { encoding: "utf8" });
+  assert.equal(plan.status, 0, plan.stderr);
+  const parsedPlan = JSON.parse(plan.stdout);
+  assert.deepEqual(parsedPlan.languages.map((item) => item.id), ["java"]);
+  assert.equal(parsedPlan.required_reads.includes("rules/lang/java.md"), true);
+  assert.equal(parsedPlan.required_reads.includes("rules/lang/go.md"), false);
+
+  const compiled = spawnSync(process.execPath, [path.join(target, "orchestrator/process/context-compile.mjs"), "T-001", "--stats-json"], { cwd: target, encoding: "utf8" });
+  assert.equal(compiled.status, 0, compiled.stderr + compiled.stdout);
+  const stats = JSON.parse(compiled.stdout);
+  assert.equal(stats.packet_mode, "s-single-module");
+  const packet = fs.readFileSync(path.join(target, "orchestrator/context/T-001.md"), "utf8");
+  assert.match(packet, /读取根：`orchestrator\/process\/rule-bundle`/);
+});
+
+test("existing dirty master repo with --local-exclude keeps git status clean and aligns work_branch", (t) => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "init-project-local-exclude-"));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const target = path.join(parent, "starter");
+  fs.mkdirSync(path.join(target, "src"), { recursive: true });
+  spawnSync("git", ["-C", target, "init", "-q", "-b", "master"], { encoding: "utf8" });
+  spawnSync("git", ["-C", target, "config", "user.email", "test@example.com"], { encoding: "utf8" });
+  spawnSync("git", ["-C", target, "config", "user.name", "Test"], { encoding: "utf8" });
+  fs.writeFileSync(path.join(target, "src/App.java"), "class App {}\n");
+  spawnSync("git", ["-C", target, "add", "."], { encoding: "utf8" });
+  spawnSync("git", ["-C", target, "commit", "-qm", "starter"], { encoding: "utf8" });
+  const headBefore = spawnSync("git", ["-C", target, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+  fs.appendFileSync(path.join(target, "src/App.java"), "// local edit\n");
+
+  const initRes = run([target, "--triage", "S", "--topology", "single", "--local-exclude", "--name", "Starter"]);
+  assert.equal(initRes.status, 0, initRes.stderr + initRes.stdout);
+  const headAfter = spawnSync("git", ["-C", target, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+  assert.equal(headAfter, headBefore, "must not auto-commit on existing repo");
+
+  const status = spawnSync("git", ["-C", target, "status", "--short"], { encoding: "utf8" }).stdout.trim();
+  assert.equal(status, "M src/App.java", `expected clean scaffold exclusion, got:\n${status}`);
+  assert.equal(fs.existsSync(path.join(target, ".gitignore")), false, "must not create/modify .gitignore");
+
+  const cfg = JSON.parse(fs.readFileSync(path.join(target, "orchestrator/process/reconcile.config.json"), "utf8"));
+  assert.equal(cfg.work_branch, "master");
+});

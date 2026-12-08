@@ -9,13 +9,22 @@ description: 将产品想法、设计稿或已有需求推进为可运行产品�
 
 ## 入口与规模
 
-先确定产品目录和现有代码，不把当前 skill 目录误当成产品。新项目依据实际范围选择 `S|M|L`，依据交付关系选择 `single|multi`，运行：
+先确定产品目录和现有代码，不把当前 skill 目录误当成产品。按实际范围自适应分级，严禁小需求走重型仪式或预建空文档：
+
+| 分级 | 适用边界 | 裁剪约束 |
+|---|---|---|
+| 免启动直改 | 单点修改、局部重构、一次性单文件脚本（无持久契约或多状态 UI） | 直接改代码并做最小验证，不初始化 `orchestrator/` |
+| `S`（微型工具/MVP） | 单一核心闭环或验证期产品；存疑默认选 `S` | 仅维护 `PRODUCT_SPEC.md`（内嵌 `compact` 设计）与 `BACKLOG.md`；不建 `docs/features/`、`SYSTEM_ARCHITECTURE.md` 或边界/知识层配置 |
+| `M`（多模块产品） | 2+ 独立业务域协同，需模块规格与物理边界 | 按实际模块用 `tools/init-module.sh` 维护 `docs/features/<slug>/`、`docs/INDEX.md` 与 `boundaries.config.json` |
+| `L`（跨边界/多仓） | 强模块隔离、高并发演进或 `multi` 拓扑 | 激活 `architecture` 包；`multi` 须配 `--program-id` 并过跨仓完成门 |
+
+规模不由页面数量决定。新项目显式传入 `--triage <S|M|L>`（未传时脚本历史兼容缺省为 `M`，微型工具/MVP 必传 `--triage S`）与 `--topology <single|multi>`：
 
 ```bash
 bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <single|multi> --name <name>
 ```
 
-`multi` 还需 `--program-id`。S 保持产品总纲与内嵌设计；M/L 按实际模块维护 `docs/features/` 和结构边界。规模不由页面数量决定。已有项目通过 `--update` 更新，保护项目自有配置、记录和 `AGENTS.md`；核对运行时基线、项目固定规则包及更新后的迁移诊断。GitHub CI 用 `--ci github` 显式接入，远端启用状态另行核实。
+`multi` 还需 `--program-id`。已有项目用 `--update` 更新，保护自有配置、记录和 `AGENTS.md`；核对运行时基线、固定规则包与迁移诊断。GitHub CI 用 `--ci github` 显式接入，远端启用另行核实。
 
 ## 事实归属
 
@@ -23,37 +32,37 @@ bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <si
 |---|---|
 | 产品方向与确认范围 | `PRODUCT_SPEC.md`；模块细节在 `docs/features/` |
 | 用户可见用语 | `PRODUCT_VOCABULARY.md` |
-| 执行顺序与任务状态 | `BACKLOG.md` |
+| 执行顺序与任务状态 | `BACKLOG.md`（仅经 `taskctl.mjs` 持锁更新） |
 | 阶段状态 | `orchestrator/ARTIFACT_MANIFEST.yaml` |
 | 重要取舍与授权 | `orchestrator/DECISION_LOG.md` |
+| 运行与验证命令 | `PROJECT_CONTEXT.md`（首次 `BUILD` 基线通过后写入） |
 
-同一事实由一处维护，其他文件引用；语义唯一不要求物理文件合并。“继续”时从最上面的依赖就绪任务推进。新增已确认需求写入看板。
+同一事实由一处维护，其他文件引用；语义唯一不要求物理文件合并。“继续”时从最上面的依赖就绪任务推进。新增已确认需求写入看板，禁手改状态列绕过收据。
 
 ## 按需执行
 
 1. 运行 `node orchestrator/process/context-plan.mjs --root <project-dir> [--task <T-id>] --json`。
 2. 按 `read_root` 读取项目固定规则包的 `required_reads`，按产品目录读取 `required_project_reads`，再读当前说明、代码和实际依赖。旧项目使用本机规则会明确提示；未加载某份说明不代表可绕过已启用的程序检查。
-3. 按 [阶段路由](prompts/stage-router.md) 进入 `PLAN → CONTRACT → DESIGN → BUILD → SHIP`。授权和提问由 [公共流程](workflows/_COMMON.md) 统一处理，实现选型由 [公共规则](rules/global-rules.md) 维护。
-4. 仅在派发、并行写入或自治执行时编译 `context-compile.mjs <T-id>`；范围、步骤、验证或隔离不明时先补齐交接条件。
+3. 按 [阶段路由](prompts/stage-router.md) 进入 `PLAN → CONTRACT → DESIGN → BUILD → SHIP`。首次 `BUILD` 先完成 [项目基线](prompts/project-bootstrap.md)。授权和提问由 [公共流程](workflows/_COMMON.md) 统一处理，实现选型由 [公共规则](rules/global-rules.md) 维护。
+4. 单会话交互不建任务包；仅在派发、并行写入或自治执行时编译 `context-compile.mjs <T-id>`，范围、步骤、验证或隔离不明时先补齐交接条件。
 
 新项目默认 `buildout`，不运行正式审核，持续实现、验证、集成和验收；稳定后经用户决定，用 `delivery-phase.mjs promote` 单向进入 `maintenance`，再对稳定行为的变化启用适用审核。
 
-## 交付底线
+## 交付底线与验收门禁
 
-- 真实交互对应真实操作和数据所有者；模拟数据、局部测试和模型自报通过不能冒充完整验收。
-- 用户文案服从产品词表，保留内部 ID 与数据语义，不向用户泄漏实现术语。
-- 模型判断含义和取舍，程序核对机械事实；未知按未知报告，不编造证据或空表。
-- 重复且机制不明的阻塞按 [研究门](gates/04-research-first-gate.md) 收敛问题；独立任务可继续。
-- 操作系统集成需核对命令/API、无 shell 的参数路径、完成语义和用户文案，详见相应契约与平台验证。
-- 通用规则只保留可复用边界，不携带项目、供应商或历史事故常量。
-- 并行写入遵循 [隔离规则](rules/parallel-collab-rules.md)，主会话整合；push 和部署核对现有明确授权。
+- **可运行度**：真实交互对应真实操作和数据所有者；`PROJECT_CONTEXT.md` 的安装、运行、测试、构建命令须真实执行且退出码 `0`，UI 任务凭真实旅程报告经 `taskctl.mjs complete --evidence` 生成 `PASS:<12hex>`。模拟数据、局部测试、`reconcile --profile quick --read-only` 和模型自报通过不能冒充完整验收。
+- **依赖清晰度**：实现前按 [公共规则](rules/global-rules.md) 最小实现阶梯选型（已有→标准库→原生→已装依赖→最小新增）。操作系统集成需核对命令/API、无 shell 参数路径、`platform_execution_matrix` 完成语义和用户文案。
+- **交接与隔离**：并行写入遵循 [隔离规则](rules/parallel-collab-rules.md) 与 `write_set` 租约，主会话整合；push 和部署核对现有明确授权。
+- **可维护性**：用户文案服从产品词表，保留内部 ID 与数据语义，不向用户泄漏实现术语。模型判断含义和取舍，程序核对机械事实；未知按未知报告，不编造证据或空表。通用规则只保留可复用边界，不携带项目、供应商或历史事故常量。根目录只留全局入口，由 `backlog-health.mjs`（15KB/30KB）与启用的 `docs-health.mjs` 核验。
 
-## 条件材料
+## 条件材料与故障恢复
+
+- **状态写锁恢复**：遇 `orchestrator/.state-write.lock` 占用时，核对 `.state-write.lock/owner.json` 的 `pid` 与 `stale-owner`；仅确认无活跃写进程后移除锁目录，禁自动抢锁或手改 `BACKLOG.md`。
+- **中断与更新恢复**：`init-project.sh` 遇半初始化或本地引擎改动以退出码 `3` 停机保护配置；先跑 `project-doctor.mjs --root <project-dir>` 只读诊断，审核 `.engine-update-candidates/<ver>/migration-manifest.json` 后用 `--update --adopt-engine` 恢复。
+- **重复阻塞熔断**：重复且机制不明的阻塞按 [研究门](gates/04-research-first-gate.md) 仅将受影响任务置为 `⏸️` 收敛问题；独立任务可继续。
 
 界面、架构、知识层、研究、自治和跨项目控制由规划器及其结构化配置激活。迁移、不可逆操作和发布按实际影响验证。追溯、范围、威胁、审核等记录只有对应条件成立才创建，缺少休眠材料不是缺陷。
 
-日常控制面核对使用 `reconcile --profile quick --read-only`；完整验证使用项目真实命令和适用的 full 检查。快速通过不代表未执行的 lessons 或真实旅程通过，预算与副作用边界见 [过程层说明](process/README.md)。
-
-需要外部工具或技能时，参考 [外部能力选用](prompts/external-skill-dispatch.md)，先核对宿主实际可用能力。
+日常控制面核对使用 `reconcile --profile quick --read-only`；完整验证使用项目真实命令和适用的 full 检查。快速通过不代表未执行的 lessons 或真实旅程通过，预算与副作用边界见 [过程层说明](process/README.md)。需要外部工具或技能时，参考 [外部能力选用](prompts/external-skill-dispatch.md)，先核对宿主实际可用能力。
 
 维护本 skill 或发现脚手架自身异常时运行 `bash tools/selfcheck.sh`。普通产品任务不重复运行 skill 源码测试。

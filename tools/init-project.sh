@@ -29,7 +29,7 @@ set -uo pipefail
 
 SKILL="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:-}"; shift || true
-TRIAGE="M"; PNAME=""; UPDATE=0; TOPOLOGY=""; PROGRAM_ID=""; ADOPT_ENGINE=""; CI=""
+TRIAGE="M"; PNAME=""; UPDATE=0; TOPOLOGY=""; PROGRAM_ID=""; ADOPT_ENGINE=""; CI=""; LOCAL_EXCLUDE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --triage) TRIAGE="${2:-M}"; shift 2;;
@@ -39,10 +39,12 @@ while [ $# -gt 0 ]; do
     --update) UPDATE=1; shift;;
     --adopt-engine) ADOPT_ENGINE="${2:-}"; shift 2;;
     --ci) CI="${2:-}"; shift 2;;
+    --local-exclude) LOCAL_EXCLUDE=1; shift;;
     *) echo "unknown arg: $1" >&2; exit 2;;
   esac
 done
 [ -z "$ADOPT_ENGINE" ] || [ "$UPDATE" = "1" ] || { echo "✗ --adopt-engine 只能与 --update 同用" >&2; exit 2; }
+[ "$LOCAL_EXCLUDE" = "0" ] || [ "$UPDATE" = "0" ] || { echo "✗ --local-exclude 仅用于新初始化，不与 --update 同用" >&2; exit 2; }
 [ -n "$TARGET" ] || { echo "usage: init-project.sh <target-project-dir> --topology single|multi [--program-id <id>] [--triage S|M|L] [--name <project>] | <target-project-dir> --update" >&2; exit 2; }
 case "$TRIAGE" in S|M|L) ;; *) echo "✗ --triage must be S, M or L" >&2; exit 2;; esac
 case "$CI" in ""|github) ;; *) echo "✗ --ci must be github (omit to preserve the existing CI choice)" >&2; exit 2;; esac
@@ -406,10 +408,12 @@ fi
 mkdir -p "$TARGET/orchestrator"
 put "$SKILL/templates/ARTIFACT_MANIFEST_TEMPLATE.yaml" "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml"
 put "$SKILL/templates/DECISION_LOG_TEMPLATE.md"        "$TARGET/orchestrator/DECISION_LOG.md"
-# stamp project name + scale class into a fresh manifest (only if we just created it)
+# stamp project name + artifact_root + scale class into a fresh manifest (only if we just created it)
 if grep -q '<project-name>' "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml" 2>/dev/null; then
   sed -i '' -e "s/<project-name>/$PNAME/" "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml" 2>/dev/null \
     || sed -i -e "s/<project-name>/$PNAME/" "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml"
+  sed -i '' -e 's/artifact_root: "<path>"/artifact_root: "."/' "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml" 2>/dev/null \
+    || sed -i -e 's/artifact_root: "<path>"/artifact_root: "."/' "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml"
   printf '\n# Scale triage (SKILL.md 「Scale Triage」): class %s — recorded as DEC-000 in DECISION_LOG.md\nscale_class: "%s"\n' "$TRIAGE" "$TRIAGE" >> "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml"
   # stamp updated_at so the fresh init doesn't carry a placeholder-staleness WARN
   sed -i '' -e "s/updated_at: \"<date-or-run-id>\"/updated_at: \"$TODAY\"/" "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml" 2>/dev/null \
@@ -459,9 +463,24 @@ if [ "$TOPOLOGY" = "multi" ]; then
   bash "$SKILL/tools/init-program.sh" "$TARGET" --id "$PROGRAM_ID" --name "$PNAME" || exit $?
 fi
 
-# 2c) project rules file (AGENTS.md) — BACKLOG header and Output Language both expect it
+# 2c) project rules file (AGENTS.md), vocabulary & human-readable index README.md
 put "$SKILL/AGENTS_TEMPLATE.md" "$TARGET/AGENTS.md"
+if grep -q '<path-to-product-spec>' "$TARGET/AGENTS.md" 2>/dev/null; then
+  sed -i '' -e 's|<path-to-product-spec>|PRODUCT_SPEC.md|g' -e 's|<path-to-PRODUCT_VOCABULARY.md>|PRODUCT_VOCABULARY.md|g' "$TARGET/AGENTS.md" 2>/dev/null \
+    || sed -i -e 's|<path-to-product-spec>|PRODUCT_SPEC.md|g' -e 's|<path-to-PRODUCT_VOCABULARY.md>|PRODUCT_VOCABULARY.md|g' "$TARGET/AGENTS.md"
+fi
 put "$SKILL/templates/PRODUCT_VOCABULARY_TEMPLATE.md" "$TARGET/PRODUCT_VOCABULARY.md"
+if grep -q '<项目名>' "$TARGET/PRODUCT_VOCABULARY.md" 2>/dev/null; then
+  sed -i '' -e "s/<项目名>/$PNAME/g" "$TARGET/PRODUCT_VOCABULARY.md" 2>/dev/null \
+    || sed -i -e "s/<项目名>/$PNAME/g" "$TARGET/PRODUCT_VOCABULARY.md"
+fi
+if [ "$LOCAL_EXCLUDE" != "1" ] && [ -e "$SKILL/templates/PROJECT_README_TEMPLATE.md" ]; then
+  put "$SKILL/templates/PROJECT_README_TEMPLATE.md" "$TARGET/README.md"
+  if grep -q '<项目名>' "$TARGET/README.md" 2>/dev/null; then
+    sed -i '' -e "s/<项目名>/$PNAME/g" "$TARGET/README.md" 2>/dev/null \
+      || sed -i -e "s/<项目名>/$PNAME/g" "$TARGET/README.md"
+  fi
+fi
 
 # 2d) physical architecture layer (M/L only — S is single-dev, no boundary ceremony; DEC-000 covers it)
 if [ "$TRIAGE" != "S" ]; then
@@ -496,7 +515,7 @@ NODE
       '  "journeys_dir": "../../docs/journeys",' \
       '  "data_flows_dir": "../../docs/data-flows",' \
       '  "contract_globs": ["../../contract/src/**/*.ts"],' \
-      '  "root_markdown_allowlist": ["PRODUCT_SPEC.md", "PRODUCT_VOCABULARY.md", "BACKLOG.md", "AGENTS.md", "PROJECT_CONTEXT.md", "PAGE_SPEC.md"],' \
+      '  "root_markdown_allowlist": ["README.md", "PRODUCT_SPEC.md", "PRODUCT_VOCABULARY.md", "BACKLOG.md", "AGENTS.md", "PROJECT_CONTEXT.md", "PAGE_SPEC.md"],' \
       '  "feature_map": {}' \
       '}' > "$TARGET/orchestrator/process/knowledge.config.json"
     echo "✓ orchestrator/process/knowledge.config.json (M/L module knowledge enabled)"
@@ -546,9 +565,39 @@ fi
 # 5b) optional CI integration; never overwrites an existing workflow.
 install_ci || exit $?
 
-# 6) git
-if git -C "$TARGET" rev-parse --git-dir >/dev/null 2>&1; then echo "· git repo already present"; else
-  git -C "$TARGET" init -q && echo "✓ git init"
+# 6) git — ensure git repo exists (default branch main when initializing fresh)
+HAD_GIT=0
+if git -C "$TARGET" rev-parse --git-dir >/dev/null 2>&1; then
+  HAD_GIT=1
+  echo "· git repo already present"
+else
+  if git -C "$TARGET" init -q -b main 2>/dev/null; then
+    echo "✓ git init (branch main)"
+  else
+    git -C "$TARGET" init -q && echo "✓ git init"
+  fi
+fi
+
+# 6b) keep compiled task packets out of git; optional --local-exclude hides all scaffold files locally
+append_ignore_line() {
+  local file="$1" line="$2"
+  mkdir -p "$(dirname "$file")"
+  touch "$file"
+  grep -Fqx "$line" "$file" 2>/dev/null || printf '%s\n' "$line" >> "$file"
+}
+
+if [ "$LOCAL_EXCLUDE" = "1" ]; then
+  GIT_DIR_PATH="$(git -C "$TARGET" rev-parse --git-dir)"
+  case "$GIT_DIR_PATH" in
+    /*) EXCLUDE_FILE="$GIT_DIR_PATH/info/exclude" ;;
+    *)  EXCLUDE_FILE="$TARGET/$GIT_DIR_PATH/info/exclude" ;;
+  esac
+  for entry in "orchestrator/" ".claude/" ".codex/" "AGENTS.md" "BACKLOG.md" "PRODUCT_VOCABULARY.md"; do
+    append_ignore_line "$EXCLUDE_FILE" "$entry"
+  done
+  echo "✓ .git/info/exclude updated (--local-exclude; business git status stays clean)"
+else
+  append_ignore_line "$TARGET/.gitignore" "orchestrator/context/"
 fi
 
 # 7) DEC-000: record the triage class (one DEC covers the whole class — no per-stage skip DECs)
@@ -577,14 +626,19 @@ else
   echo "· SKIP: DEC-000 already recorded"
 fi
 
-# 7b) commit the scaffold (also materializes the work_branch so reconcile's probes can run)
+# 7b) commit the scaffold on a brand-new unborn repo (never auto-commit when --local-exclude on an existing repo)
 if ! git -C "$TARGET" rev-parse --verify HEAD >/dev/null 2>&1; then
-  git -C "$TARGET" add -A && git -C "$TARGET" commit -q -m "chore: orchestrator scaffold (init-project.sh, class $TRIAGE)" && echo "✓ scaffold committed (branch $(git -C "$TARGET" branch --show-current))"
-  BR="$(git -C "$TARGET" branch --show-current)"
-  if [ "$BR" != "main" ] && [ -e "$TARGET/orchestrator/process/reconcile.config.json" ]; then
-    sed -i '' -e "s/\"work_branch\": \"main\"/\"work_branch\": \"$BR\"/" "$TARGET/orchestrator/process/reconcile.config.json" 2>/dev/null \
-      || sed -i -e "s/\"work_branch\": \"main\"/\"work_branch\": \"$BR\"/" "$TARGET/orchestrator/process/reconcile.config.json"
+  if [ "$LOCAL_EXCLUDE" != "1" ] || [ "$HAD_GIT" = "0" ]; then
+    git -C "$TARGET" add -A && git -C "$TARGET" commit -q -m "chore: orchestrator scaffold (init-project.sh, class $TRIAGE)" && echo "✓ scaffold committed (branch $(git -C "$TARGET" branch --show-current))"
   fi
+fi
+
+# 7c) align reconcile.config.json work_branch with the actual checked-out branch (fixes master/custom branch warnings)
+BR="$(git -C "$TARGET" branch --show-current 2>/dev/null || true)"
+if [ -n "$BR" ] && [ "$BR" != "main" ] && [ -e "$TARGET/orchestrator/process/reconcile.config.json" ]; then
+  sed -i '' -e "s/\"work_branch\": \"main\"/\"work_branch\": \"$BR\"/" "$TARGET/orchestrator/process/reconcile.config.json" 2>/dev/null \
+    || sed -i -e "s/\"work_branch\": \"main\"/\"work_branch\": \"$BR\"/" "$TARGET/orchestrator/process/reconcile.config.json"
+  echo "✓ reconcile.config.json work_branch → $BR"
 fi
 
 # 8) first reconcile — a fresh init must be green

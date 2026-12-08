@@ -79,6 +79,8 @@ bash tools/init-project.sh /path/to/my-product \
   --triage S --topology single --name MyProduct
 ```
 
+已有业务仓库或临时实战不想把编排文件混入 `git status` 时，可附加 `--local-exclude`（幂等写入 `.git/info/exclude`，不修改仓库 `.gitignore` 也不自动提交）。新项目会自动初始化 Git、按项目语言特征（Java/Go/TypeScript/Python/Rust）按需加载 `rules/lang/` 编码规范，并在缺失时生成面向人类阅读的根目录总索引 `README.md`。
+
 `S|M|L` 根据实际复杂度选择；`single|multi` 根据交付关系选择。`multi` 同时提供 `--program-id`。产品目录与 Skill 仓库目录分开；完整步骤见[日期待办实操教程](docs/user-guide.zh-CN.md)。
 
 初始化生成看板、Agent 入口、阶段清单、决策记录、项目运行时与固定规则包。产品总纲在 PLAN 阶段形成。M/L 类项目另有模块知识与结构材料；休眠的研究、审核、授权等条件材料不会预先生成空表。

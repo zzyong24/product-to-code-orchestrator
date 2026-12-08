@@ -26,10 +26,10 @@
 
 | 想知道什么 | 去哪 |
 |---|---|
-| 业务规则 / 状态机 / 验收标准(AC-xxx) | [BUSINESS.md](./BUSINESS.md) |
-| 数据从哪来 / 谁写 / 血缘(DFLOW-xxx) | [DATA.md](./DATA.md) |
-| 页面 / 四态 / 控件↔API 绑定 | [UI.md](./UI.md) |
+| 业务规则 / 状态机 / 验收标准(AC-xxx) | [BUSINESS.md](../<slug>/BUSINESS.md) |
+| 数据从哪来 / 谁写 / 血缘(DFLOW-xxx) | [DATA.md](../<slug>/DATA.md) |
+| 页面 / 四态 / 控件↔API 绑定 | [UI.md](../<slug>/UI.md) |
 | 合同代码事实(脚本生成,**禁手改**) | `CONTRACTS.generated.md`（CONTRACT 阶段首次生成后再改成链接） |
-| 历次任务完成收据 | [blocks/](./blocks/) |
+| 历次任务完成收据 | [blocks/](../<slug>/blocks/) |
 | 参与的跨模块旅程 | <FLOW-xxx, FLOW-yyy>(见 `docs/journeys/`) |
 | 参与的数据工作流 | <DFLOW-xxx>(见 `docs/data-flows/`) |
