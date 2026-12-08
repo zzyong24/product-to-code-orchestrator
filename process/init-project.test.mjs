@@ -528,3 +528,90 @@ test("updating core hooks retains every historical backup and the latest custom 
     assert.equal(fs.readFileSync(hook, "utf8"), fs.readFileSync(path.join(SKILL, "templates/hooks/session-start.sh"), "utf8"));
   }
 });
+
+function git(cwd, ...args) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", env: GIT_ENV });
+  assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout;
+}
+
+test("non-git target is initialized on main, committed clean, and leaves no template placeholders", (t) => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "init-project-nongit-"));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const target = path.join(parent, "java-app");
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, "pom.xml"), "<project/>\n");
+  const result = run([target, "--triage", "S", "--topology", "single", "--name", "JavaApp"]);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /git init \(branch main\)/);
+  assert.match(result.stdout, /reconcile clean/);
+  assert.doesNotMatch(result.stdout + result.stderr, /work_branch .* not found/);
+  assert.equal(git(target, "symbolic-ref", "--short", "HEAD").trim(), "main");
+  assert.equal(git(target, "status", "--porcelain"), "", "scaffold commit leaves a clean tree");
+  const config = JSON.parse(fs.readFileSync(path.join(target, "orchestrator/process/reconcile.config.json"), "utf8"));
+  assert.equal(config.work_branch, "main");
+
+  const agents = fs.readFileSync(path.join(target, "AGENTS.md"), "utf8");
+  assert.doesNotMatch(agents, /<path-to-[^>]+>/);
+  assert.match(agents, /产品方向：`PRODUCT_SPEC\.md`；用户用语：`PRODUCT_VOCABULARY\.md`/);
+  const manifest = fs.readFileSync(path.join(target, "orchestrator/ARTIFACT_MANIFEST.yaml"), "utf8");
+  assert.match(manifest, /artifact_root: "\."/);
+  assert.doesNotMatch(manifest, /<path>|<project-name>|<date-or-run-id>/);
+});
+
+test("existing repo records its real branch instead of assuming main", (t) => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), "init-project-branch-"));
+  t.after(() => fs.rmSync(target, { recursive: true, force: true }));
+  git(target, "init", "-q");
+  git(target, "symbolic-ref", "HEAD", "refs/heads/feature/x");
+  fs.writeFileSync(path.join(target, "README.md"), "# app\n");
+  git(target, "add", "README.md");
+  git(target, "commit", "-q", "-m", "init");
+  const result = run([target, "--triage", "S", "--topology", "single", "--name", "Branch"]);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const config = JSON.parse(fs.readFileSync(path.join(target, "orchestrator/process/reconcile.config.json"), "utf8"));
+  assert.equal(config.work_branch, "feature/x");
+  assert.doesNotMatch(result.stdout + result.stderr, /work_branch .* not found/);
+});
+
+test("--local-exclude keeps a dirty master starter repo business-only and is idempotent", (t) => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), "init-project-exclude-"));
+  t.after(() => fs.rmSync(target, { recursive: true, force: true }));
+  git(target, "init", "-q");
+  git(target, "symbolic-ref", "HEAD", "refs/heads/master");
+  fs.mkdirSync(path.join(target, "src"));
+  fs.writeFileSync(path.join(target, "src", "App.java"), "class App {}\n");
+  fs.writeFileSync(path.join(target, ".gitignore"), "target/\n");
+  git(target, "add", "-A");
+  git(target, "commit", "-q", "-m", "starter");
+  const head = git(target, "rev-parse", "HEAD");
+  fs.writeFileSync(path.join(target, "src", "App.java"), "class App { int answer = 42; }\n");
+
+  const args = [target, "--triage", "S", "--topology", "single", "--local-exclude", "--name", "Starter"];
+  let result = run(args);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.doesNotMatch(result.stdout + result.stderr, /work_branch .* not found/);
+  assert.equal(git(target, "status", "--porcelain"), " M src/App.java\n");
+  assert.equal(git(target, "rev-parse", "HEAD"), head, "no scaffold commit");
+  assert.equal(git(target, "diff", "--cached", "--name-only"), "", "nothing staged");
+  assert.equal(fs.readFileSync(path.join(target, ".gitignore"), "utf8"), "target/\n");
+  assert.equal(fs.readFileSync(path.join(target, "src", "App.java"), "utf8"), "class App { int answer = 42; }\n");
+  const config = JSON.parse(fs.readFileSync(path.join(target, "orchestrator/process/reconcile.config.json"), "utf8"));
+  assert.equal(config.work_branch, "master");
+
+  const excludeFile = path.join(target, ".git", "info", "exclude");
+  const exclude = fs.readFileSync(excludeFile, "utf8");
+  for (const entry of ["/orchestrator/", "/AGENTS.md", "/BACKLOG.md", "/PRODUCT_VOCABULARY.md", "/.claude/settings.json", "/.codex/hooks.json"]) {
+    assert.ok(exclude.split("\n").includes(entry), `exclude missing ${entry}`);
+  }
+
+  result = run(args);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(fs.readFileSync(excludeFile, "utf8"), exclude, "re-run rewrites the managed block identically");
+  assert.equal(exclude.match(/>>> product-to-code-orchestrator/g).length, 1);
+  assert.equal(git(target, "status", "--porcelain"), " M src/App.java\n");
+
+  result = run([target, "--update", "--local-exclude"]);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(git(target, "status", "--porcelain"), " M src/App.java\n");
+});

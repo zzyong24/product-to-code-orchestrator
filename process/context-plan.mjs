@@ -114,7 +114,29 @@ const PACKS = {
   "asset-mining": {
     refs: ["prompts/asset-distill.md"],
   },
+  "lang-java": { refs: ["rules/lang/java.md"] },
+  "lang-go": { refs: ["rules/lang/go.md"] },
+  "lang-typescript": { refs: ["rules/lang/typescript.md"] },
+  "lang-python": { refs: ["rules/lang/python.md"] },
+  "lang-rust": { refs: ["rules/lang/rust.md"] },
 };
+
+// 语言规范只由项目目录里的真实特征激活；compat-full 也不会全量灌入未使用语言。
+// markers 精确匹配文件名，extensions 匹配源码后缀；扫描有界、跳过依赖/构建/控制面目录。
+const LANGUAGE_DETECTORS = [
+  { id: "java", pack: "lang-java", markers: ["pom.xml", "build.gradle", "build.gradle.kts"], extensions: [".java"] },
+  { id: "go", pack: "lang-go", markers: ["go.mod"], extensions: [] },
+  { id: "typescript", pack: "lang-typescript", markers: ["package.json", "tsconfig.json"], extensions: [] },
+  { id: "python", pack: "lang-python", markers: ["pyproject.toml", "requirements.txt"], extensions: [".py"] },
+  { id: "rust", pack: "lang-rust", markers: ["Cargo.toml"], extensions: [] },
+];
+const LANGUAGE_PACKS = new Set(LANGUAGE_DETECTORS.map((detector) => detector.pack));
+const LANGUAGE_SCAN_DEPTH = 4;
+const LANGUAGE_SCAN_ENTRY_LIMIT = 20000;
+const LANGUAGE_SKIP_DIRS = new Set([
+  "node_modules", "orchestrator", "target", "build", "dist", "out", "vendor",
+  "venv", "__pycache__", "coverage", "bin", "obj",
+]);
 
 // 固定顺序保证同一状态产出逐字节稳定，不受触发发现顺序影响。
 const PACK_ORDER = [
@@ -137,6 +159,11 @@ const PACK_ORDER = [
   "prelaunch",
   "retro",
   "asset-mining",
+  "lang-java",
+  "lang-go",
+  "lang-typescript",
+  "lang-python",
+  "lang-rust",
 ];
 
 const STAGE_PACK = new Map([
@@ -252,6 +279,45 @@ function ruleSource(processDir) {
       ? "source checkout 直接读取未打包规则；本输出不代表项目已固定规则版本"
       : "legacy 项目未安装 rule bundle，当前依赖本机 skill_dir，不可移植；运行 init-project.sh --update 迁移",
   };
+}
+
+// 广度优先、逐层排序，保证 evidence 取最浅且字典序最小的命中，输出逐字节稳定。
+function detectLanguages(root) {
+  const evidence = new Map();
+  let level = [""];
+  let seen = 0;
+  for (let depth = 0; depth <= LANGUAGE_SCAN_DEPTH && level.length > 0; depth++) {
+    const next = [];
+    for (const relativeDir of level) {
+      let entries;
+      try {
+        entries = fs.readdirSync(path.join(root, relativeDir), { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      for (const entry of entries) {
+        if (++seen > LANGUAGE_SCAN_ENTRY_LIMIT) break;
+        const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          if (!entry.name.startsWith(".") && !LANGUAGE_SKIP_DIRS.has(entry.name)) next.push(relative);
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        for (const detector of LANGUAGE_DETECTORS) {
+          if (evidence.has(detector.id)) continue;
+          if (detector.markers.includes(entry.name)
+              || detector.extensions.some((extension) => entry.name.endsWith(extension))) {
+            evidence.set(detector.id, relative);
+          }
+        }
+      }
+    }
+    level = next;
+  }
+  return LANGUAGE_DETECTORS
+    .filter((detector) => evidence.has(detector.id))
+    .map((detector) => ({ id: detector.id, pack: detector.pack, evidence: evidence.get(detector.id) }));
 }
 
 function isPlainObject(value) {
@@ -564,7 +630,14 @@ function activate(id, reason) {
 activate("core", "每个任务都需要的最小交付内核");
 activate(stagePack, `当前阶段为 ${stage}`);
 if (compatibilityMode) {
-  for (const id of PACK_ORDER) activate(id, policyDiagnostic);
+  for (const id of PACK_ORDER) {
+    if (!LANGUAGE_PACKS.has(id)) activate(id, policyDiagnostic);
+  }
+}
+
+const languages = detectLanguages(args.root);
+for (const language of languages) {
+  activate(language.pack, `项目检测到 ${language.id} 特征 ${language.evidence}，按需加载该语言编码规范`);
 }
 
 const triage = scalarFromManifest(manifestRaw, "scale_class");
@@ -701,6 +774,8 @@ const result = {
   compatibility_mode: compatibilityMode,
   diagnostic,
   packs: activePacks,
+  // 只列出真实检测到的语言；未检测到的语言规范不会进入 required_reads。
+  languages: languages.map(({ id, evidence }) => ({ id, evidence })),
   required_reads: requiredReads,
   required_project_reads: requiredProjectReads,
   // required_reads 是路径指针，planner 不嵌入任何规则/模板正文。
@@ -719,6 +794,7 @@ if (args.json) {
   console.log(`compatibility_mode: ${result.compatibility_mode}`);
   if (result.diagnostic) console.log(`diagnostic: ${result.diagnostic}`);
   console.log(`packs: ${result.packs.map((pack) => pack.id).join(", ")}`);
+  console.log(`languages: ${result.languages.map((item) => `${item.id} (${item.evidence})`).join(", ") || "(none)"}`);
   console.log("required_reads:");
   for (const ref of result.required_reads) console.log(`- ${ref}`);
   console.log("required_project_reads:");

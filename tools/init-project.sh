@@ -2,8 +2,9 @@
 # One-command project bootstrap — turns SKILL.md "Startup 0" prose into an executable.
 # Usage: init-project.sh <target-project-dir> --topology single|multi
 #        [--program-id <id-for-multi>] [--triage S|M|L] [--name <project-name>] [--ci github]
+#        [--local-exclude]
 #        init-project.sh <target-project-dir> --update [--topology single|multi] [--program-id <id>]
-#          [--adopt-engine <reviewed-migration-manifest.json>]
+#          [--adopt-engine <reviewed-migration-manifest.json>] [--local-exclude]
 #
 # Creates a lean buildout baseline (idempotent — never overwrites existing files):
 #   <dir>/orchestrator/{ARTIFACT_MANIFEST.yaml, DECISION_LOG.md}
@@ -17,7 +18,13 @@
 #   <dir>/.claude/settings.json            (Claude Code hook registration)
 #   <dir>/.codex/hooks/{session-start.sh, backlog-guard.sh}
 #   <dir>/.codex/hooks.json                (Codex hook registration)
-# Then: git init if needed, DEC-000 triage record, first reconcile run (must be green).
+# Git: a non-repo target is initialized first (`git init -b main`, older-git fallback), and the
+# generated reconcile.config.json records the ACTUAL current branch as work_branch.
+# Then: DEC-000 triage record, scaffold commit (fresh repos only), first reconcile run (must be green).
+#
+# --local-exclude (existing business / starter repos): scaffold control-plane paths are written
+#   idempotently into .git/info/exclude (never .gitignore) and nothing is `git add`/committed,
+#   so `git status` shows only the project's own changes.
 #
 # --update mode (for projects initialized with an older skill version):
 #   verifies the recorded vendor baseline before touching active engine files;
@@ -29,7 +36,7 @@ set -uo pipefail
 
 SKILL="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:-}"; shift || true
-TRIAGE="M"; PNAME=""; UPDATE=0; TOPOLOGY=""; PROGRAM_ID=""; ADOPT_ENGINE=""; CI=""
+TRIAGE="M"; PNAME=""; UPDATE=0; TOPOLOGY=""; PROGRAM_ID=""; ADOPT_ENGINE=""; CI=""; LOCAL_EXCLUDE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --triage) TRIAGE="${2:-M}"; shift 2;;
@@ -39,11 +46,12 @@ while [ $# -gt 0 ]; do
     --update) UPDATE=1; shift;;
     --adopt-engine) ADOPT_ENGINE="${2:-}"; shift 2;;
     --ci) CI="${2:-}"; shift 2;;
+    --local-exclude) LOCAL_EXCLUDE=1; shift;;
     *) echo "unknown arg: $1" >&2; exit 2;;
   esac
 done
 [ -z "$ADOPT_ENGINE" ] || [ "$UPDATE" = "1" ] || { echo "✗ --adopt-engine 只能与 --update 同用" >&2; exit 2; }
-[ -n "$TARGET" ] || { echo "usage: init-project.sh <target-project-dir> --topology single|multi [--program-id <id>] [--triage S|M|L] [--name <project>] | <target-project-dir> --update" >&2; exit 2; }
+[ -n "$TARGET" ] || { echo "usage: init-project.sh <target-project-dir> --topology single|multi [--program-id <id>] [--triage S|M|L] [--name <project>] [--local-exclude] | <target-project-dir> --update [--local-exclude]" >&2; exit 2; }
 case "$TRIAGE" in S|M|L) ;; *) echo "✗ --triage must be S, M or L" >&2; exit 2;; esac
 case "$CI" in ""|github) ;; *) echo "✗ --ci must be github (omit to preserve the existing CI choice)" >&2; exit 2;; esac
 if [ -n "$TOPOLOGY" ]; then
@@ -165,6 +173,78 @@ print_update_command() {
   [ -z "$CI" ] || args+=(--ci "$CI")
   [ $# -eq 0 ] || args+=(--adopt-engine "$1")
   print_command "${args[@]}"
+}
+
+# Literal (non-regex) placeholder replacement shared by GNU/BSD hosts.
+replace_literal() {
+  node - "$1" "$2" "$3" <<'NODE'
+const fs = require('node:fs');
+const [file, from, to] = process.argv.slice(2);
+const text = fs.readFileSync(file, 'utf8');
+if (text.includes(from)) fs.writeFileSync(file, text.split(from).join(to));
+NODE
+}
+
+is_git_repo() { git -C "$TARGET" rev-parse --git-dir >/dev/null 2>&1; }
+
+# A non-repo target becomes a repo on branch main. `init -b` needs git >= 2.28;
+# older git falls back to pointing the unborn HEAD at main explicitly.
+ensure_git_repo() {
+  if is_git_repo; then echo "· git repo already present (branch: $(current_branch))"; return 0; fi
+  if git -C "$TARGET" init -q -b main >/dev/null 2>&1; then :
+  else
+    git -C "$TARGET" init -q || { echo "✗ git init failed in $TARGET" >&2; return 1; }
+    git -C "$TARGET" symbolic-ref HEAD refs/heads/main || return 1
+  fi
+  echo "✓ git init (branch main)"
+}
+
+# The branch reconcile probes must read. Unborn branches still have a symbolic name;
+# a detached HEAD is recorded as HEAD instead of inventing a branch.
+current_branch() {
+  git -C "$TARGET" symbolic-ref --short -q HEAD 2>/dev/null || echo HEAD
+}
+
+# --local-exclude: keep scaffold paths out of `git status` without touching .gitignore or
+# the index. The managed block is rebuilt from current state, so re-runs are idempotent.
+# Tracked files are never listed (exclude cannot hide them and must not pretend to).
+write_local_exclude() {
+  [ "$LOCAL_EXCLUDE" = "1" ] || return 0
+  is_git_repo || { echo "✗ --local-exclude 需要 git 仓库" >&2; return 1; }
+  local exclude_file prefix entries=() rel
+  exclude_file="$(cd "$TARGET" && git rev-parse --git-path info/exclude)" || return 1
+  case "$exclude_file" in /*) ;; *) exclude_file="$TARGET/$exclude_file";; esac
+  prefix="$(git -C "$TARGET" rev-parse --show-prefix 2>/dev/null)"
+  [ -d "$TARGET/orchestrator" ] && entries+=("/${prefix}orchestrator/")
+  for rel in AGENTS.md BACKLOG.md PRODUCT_VOCABULARY.md docs/INDEX.md \
+             .claude/settings.json .claude/hooks/session-start.sh .claude/hooks/backlog-guard.sh \
+             .codex/hooks.json .codex/hooks/session-start.sh .codex/hooks/backlog-guard.sh \
+             .github/workflows/verify.yml; do
+    [ -e "$TARGET/$rel" ] || continue
+    git -C "$TARGET" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 && continue
+    entries+=("/${prefix}${rel}")
+  done
+  EXCLUDE_FILE="$exclude_file" node - ${entries[@]+"${entries[@]}"} <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const file = process.env.EXCLUDE_FILE;
+const begin = '# >>> product-to-code-orchestrator scaffold (init-project.sh --local-exclude) >>>';
+const end = '# <<< product-to-code-orchestrator scaffold <<<';
+const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+const lines = current.split('\n');
+const kept = [];
+for (let index = 0, inside = false; index < lines.length; index++) {
+  if (lines[index] === begin) { inside = true; continue; }
+  if (inside) { if (lines[index] === end) inside = false; continue; }
+  kept.push(lines[index]);
+}
+let base = kept.join('\n').replace(/\n+$/, '');
+const block = [begin, ...process.argv.slice(2), end].join('\n');
+const next = `${base ? `${base}\n` : ''}${block}\n`;
+fs.mkdirSync(path.dirname(file), { recursive: true });
+if (next !== current) fs.writeFileSync(file, next);
+console.log(`✓ --local-exclude → ${path.basename(path.dirname(path.dirname(file)))}/info/exclude (${process.argv.length - 2} scaffold path(s); .gitignore untouched)`);
+NODE
 }
 
 # Codex's project hook registry uses the same lifecycle names as Claude Code, but its commands
@@ -359,6 +439,7 @@ NODE
   fi
   echo "✓ .skill-version → $SKV"
   install_ci || exit $?
+  write_local_exclude || exit $?
   if ! ( cd "$TARGET" && node orchestrator/process/strict-receipts-migrate.mjs check ); then
     echo "! strict receipt migration required; inspect active tasks, then run:"
     echo "  以下示例中的 T-ID 必须替换为已明确确认的非界面任务："
@@ -402,6 +483,11 @@ else
   node "$SKILL/process/rule-bundle.mjs" preflight "$SKILL" "$TARGET/orchestrator/process" || exit $?
 fi
 
+# 0) git first, so the generated config can record the real branch and a fresh
+# non-repo project is committable out of the box.
+ensure_git_repo || exit $?
+WORK_BRANCH="$(current_branch)"
+
 # 1) control plane under orchestrator/
 mkdir -p "$TARGET/orchestrator"
 put "$SKILL/templates/ARTIFACT_MANIFEST_TEMPLATE.yaml" "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml"
@@ -414,6 +500,8 @@ if grep -q '<project-name>' "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml" 2>/dev
   # stamp updated_at so the fresh init doesn't carry a placeholder-staleness WARN
   sed -i '' -e "s/updated_at: \"<date-or-run-id>\"/updated_at: \"$TODAY\"/" "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml" 2>/dev/null \
     || sed -i -e "s/updated_at: \"<date-or-run-id>\"/updated_at: \"$TODAY\"/" "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml"
+  # artifact_root is relative to the project root, where every manifest path lives.
+  replace_literal "$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml" 'artifact_root: "<path>"' 'artifact_root: "."'
   if [ "$TRIAGE" = "S" ]; then
     MANIFEST_FILE="$TARGET/orchestrator/ARTIFACT_MANIFEST.yaml" node - <<'NODE'
 const fs = require('node:fs');
@@ -453,7 +541,7 @@ fi
 
 # 2b) minimal live reconcile config (kills the permanent "no probes" WARN; project fills probes later)
 if [ ! -e "$TARGET/orchestrator/process/reconcile.config.json" ]; then
-  printf '{\n  "work_branch": "main",\n  "control_root": "orchestrator",\n  "receipt_policy": "required",\n  "delivery_phase": "buildout",\n  "program_completion_required": %s,\n  "execution_mode": "interactive",\n  "autonomy_level": "interactive",\n  "context_policy": { "mode": "adaptive", "project_packs": [] },\n  "frontend_verify_commands": {},\n  "research_verify_commands": {},\n  "probes": [ { "stage": "1-plan", "path": "PRODUCT_SPEC.md" } ]\n}\n' "$PROGRAM_REQUIRED" > "$TARGET/orchestrator/process/reconcile.config.json" && echo "✓ orchestrator/process/reconcile.config.json (buildout; strict machine receipts; adaptive context; topology=$TOPOLOGY)"
+  printf '{\n  "work_branch": "%s",\n  "control_root": "orchestrator",\n  "receipt_policy": "required",\n  "delivery_phase": "buildout",\n  "program_completion_required": %s,\n  "execution_mode": "interactive",\n  "autonomy_level": "interactive",\n  "context_policy": { "mode": "adaptive", "project_packs": [] },\n  "frontend_verify_commands": {},\n  "research_verify_commands": {},\n  "probes": [ { "stage": "1-plan", "path": "PRODUCT_SPEC.md" } ]\n}\n' "$WORK_BRANCH" "$PROGRAM_REQUIRED" > "$TARGET/orchestrator/process/reconcile.config.json" && echo "✓ orchestrator/process/reconcile.config.json (work_branch=$WORK_BRANCH; buildout; strict machine receipts; adaptive context; topology=$TOPOLOGY)"
 fi
 if [ "$TOPOLOGY" = "multi" ]; then
   bash "$SKILL/tools/init-program.sh" "$TARGET" --id "$PROGRAM_ID" --name "$PNAME" || exit $?
@@ -462,6 +550,9 @@ fi
 # 2c) project rules file (AGENTS.md) — BACKLOG header and Output Language both expect it
 put "$SKILL/AGENTS_TEMPLATE.md" "$TARGET/AGENTS.md"
 put "$SKILL/templates/PRODUCT_VOCABULARY_TEMPLATE.md" "$TARGET/PRODUCT_VOCABULARY.md"
+# Default authority paths are the files this initializer and PLAN create at the project root.
+replace_literal "$TARGET/AGENTS.md" '<path-to-product-spec>' 'PRODUCT_SPEC.md'
+replace_literal "$TARGET/AGENTS.md" '<path-to-PRODUCT_VOCABULARY.md>' 'PRODUCT_VOCABULARY.md'
 
 # 2d) physical architecture layer (M/L only — S is single-dev, no boundary ceremony; DEC-000 covers it)
 if [ "$TRIAGE" != "S" ]; then
@@ -546,10 +637,8 @@ fi
 # 5b) optional CI integration; never overwrites an existing workflow.
 install_ci || exit $?
 
-# 6) git
-if git -C "$TARGET" rev-parse --git-dir >/dev/null 2>&1; then echo "· git repo already present"; else
-  git -C "$TARGET" init -q && echo "✓ git init"
-fi
+# 6) --local-exclude keeps every generated control-plane path out of the business tree.
+write_local_exclude || exit $?
 
 # 7) DEC-000: record the triage class (one DEC covers the whole class — no per-stage skip DECs)
 if ! grep -q 'DEC-000' "$TARGET/orchestrator/DECISION_LOG.md" 2>/dev/null; then
@@ -577,13 +666,15 @@ else
   echo "· SKIP: DEC-000 already recorded"
 fi
 
-# 7b) commit the scaffold (also materializes the work_branch so reconcile's probes can run)
-if ! git -C "$TARGET" rev-parse --verify HEAD >/dev/null 2>&1; then
-  git -C "$TARGET" add -A && git -C "$TARGET" commit -q -m "chore: orchestrator scaffold (init-project.sh, class $TRIAGE)" && echo "✓ scaffold committed (branch $(git -C "$TARGET" branch --show-current))"
-  BR="$(git -C "$TARGET" branch --show-current)"
-  if [ "$BR" != "main" ] && [ -e "$TARGET/orchestrator/process/reconcile.config.json" ]; then
-    sed -i '' -e "s/\"work_branch\": \"main\"/\"work_branch\": \"$BR\"/" "$TARGET/orchestrator/process/reconcile.config.json" 2>/dev/null \
-      || sed -i -e "s/\"work_branch\": \"main\"/\"work_branch\": \"$BR\"/" "$TARGET/orchestrator/process/reconcile.config.json"
+# 7b) commit the scaffold in a repo without history (also materializes work_branch so
+# reconcile's probes can run). Existing history and --local-exclude are never committed to.
+if [ "$LOCAL_EXCLUDE" = "1" ]; then
+  echo "· --local-exclude: scaffold not staged or committed (git status stays business-only)"
+elif ! git -C "$TARGET" rev-parse --verify HEAD >/dev/null 2>&1; then
+  if git -C "$TARGET" add -A && git -C "$TARGET" commit -q -m "chore: orchestrator scaffold (init-project.sh, class $TRIAGE)"; then
+    echo "✓ scaffold committed (branch $(current_branch))"
+  else
+    echo "! scaffold not committed (check git user.name/user.email); commit it to materialize work_branch $(current_branch)" >&2
   fi
 fi
 

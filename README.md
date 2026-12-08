@@ -23,6 +23,7 @@
 ## 能做什么
 
 - **按需读取**：根据阶段、任务和配置返回需要阅读的资料路径，避免每次注入整套规则。
+- **语言规范按需**：按项目里的 `pom.xml`/`build.gradle`/`*.java`、`go.mod`、`package.json`/`tsconfig.json`、`pyproject.toml`/`requirements.txt`/`*.py`、`Cargo.toml` 自动注入 `rules/lang/` 下对应规范，未检测到的语言不加载。
 - **轻量起步**：新项目以 `buildout` 推进实现和验收；稳定后由用户决定进入 `maintenance`，再启用适用的正式审核。
 - **规则随项目固定**：运行时和带内容哈希的规则包一起进入产品目录，搬迁后仍能定位材料。
 - **检查与执行分开**：快速只读审计检查状态、收据和漂移；完整检查执行项目配置的验证命令，并报告预算、耗时与失败。
@@ -79,7 +80,16 @@ bash tools/init-project.sh /path/to/my-product \
   --triage S --topology single --name MyProduct
 ```
 
-`S|M|L` 根据实际复杂度选择；`single|multi` 根据交付关系选择。`multi` 同时提供 `--program-id`。产品目录与 Skill 仓库目录分开；完整步骤见[日期待办实操教程](docs/user-guide.zh-CN.md)。
+`S|M|L` 根据实际复杂度选择；`single|multi` 根据交付关系选择。`multi` 同时提供 `--program-id`。目标目录不是 Git 仓库时自动 `git init -b main` 并提交脚手架；`work_branch` 写入实际分支（`master` 或自定义分支均可）。
+
+已有业务仓或面试 Starter Repo 不希望脚手架进入业务提交时，加 `--local-exclude`：
+
+```bash
+bash tools/init-project.sh /path/to/starter-repo \
+  --triage S --topology single --local-exclude --name Starter
+```
+
+脚手架生成的控制面路径幂等写入 `.git/info/exclude`（不改 `.gitignore`），不执行 `git add`/`git commit`，`git status` 只显示原有业务改动。PLAN 阶段新建的 `PRODUCT_SPEC.md` 不在排除列表内，是否提交由你决定。产品目录与 Skill 仓库目录分开；完整步骤见[日期待办实操教程](docs/user-guide.zh-CN.md)。
 
 初始化生成看板、Agent 入口、阶段清单、决策记录、项目运行时与固定规则包。产品总纲在 PLAN 阶段形成。M/L 类项目另有模块知识与结构材料；休眠的研究、审核、授权等条件材料不会预先生成空表。
 

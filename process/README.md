@@ -51,6 +51,8 @@ node orchestrator/process/context-compile.mjs T-001 --max-bytes 24576 --strict-b
 
 默认超过 24 KiB 时告警并继续生成。启用 `--strict-budget` 后超限退出 2，保留已有 Packet，诊断仍可通过 stdout 读取。JSON 的 `packet_bytes` 和 `line_count` 计量完整 Markdown。Packet 内的摘要计量核心正文，排除摘要本身。两处均用 UTF-8 字节数除以 4 并向上取整来估算 Token，所指向的文件正文与模型实际用量另行计量。
 
+`scale_class: S` 的交互项目没有 `modules.config.json` 时编译 S 级单模块 Packet（`packet_mode: s-single-module`）：边界为项目根（控制面除外），权威指向 `PRODUCT_SPEC.md`、`BACKLOG.md`、`orchestrator/DECISION_LOG.md`，验证命令明示未声明而不猜测。M/L 或自治执行仍要求显式 `modules.config.json`。
+
 旧项目缺少 `context_policy` 时会提示 `compat-full`。将 `"context_policy": { "mode": "adaptive", "project_packs": [] }` 加入 `reconcile.config.json` 可启用按需读取。`modules.config.json` 超过 512 KiB 时会提示核对依赖并归档已结单模块。
 
 ## 快速审计与完整验证

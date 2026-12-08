@@ -15,7 +15,7 @@ description: 将产品想法、设计稿或已有需求推进为可运行产品�
 bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <single|multi> --name <name>
 ```
 
-`multi` 还需 `--program-id`。S 保持产品总纲与内嵌设计；M/L 按实际模块维护 `docs/features/` 和结构边界。规模不由页面数量决定。已有项目通过 `--update` 更新，保护项目自有配置、记录和 `AGENTS.md`；核对运行时基线、项目固定规则包及更新后的迁移诊断。GitHub CI 用 `--ci github` 显式接入，远端启用状态另行核实。
+`multi` 还需 `--program-id`。非 Git 目录自动 `git init -b main`，`work_branch` 记录实际分支。已有业务仓或面试 Starter Repo 加 `--local-exclude`：控制面路径只写入 `.git/info/exclude`，不改 `.gitignore`、不 add/commit，`git status` 只剩业务改动。S 保持产品总纲与内嵌设计；M/L 按实际模块维护 `docs/features/` 和结构边界。规模不由页面数量决定。已有项目通过 `--update` 更新，保护项目自有配置、记录和 `AGENTS.md`；核对运行时基线、项目固定规则包及更新后的迁移诊断。GitHub CI 用 `--ci github` 显式接入，远端启用状态另行核实。
 
 ## 事实归属
 
@@ -32,7 +32,7 @@ bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <si
 ## 按需执行
 
 1. 运行 `node orchestrator/process/context-plan.mjs --root <project-dir> [--task <T-id>] --json`。
-2. 按 `read_root` 读取项目固定规则包的 `required_reads`，按产品目录读取 `required_project_reads`，再读当前说明、代码和实际依赖。旧项目使用本机规则会明确提示；未加载某份说明不代表可绕过已启用的程序检查。
+2. 按 `read_root` 读取项目固定规则包的 `required_reads`（含按项目实际语言特征注入的 `rules/lang/*.md`，未检测到的语言不加载），按产品目录读取 `required_project_reads`，再读当前说明、代码和实际依赖。旧项目使用本机规则会明确提示；未加载某份说明不代表可绕过已启用的程序检查。
 3. 按 [阶段路由](prompts/stage-router.md) 进入 `PLAN → CONTRACT → DESIGN → BUILD → SHIP`。授权和提问由 [公共流程](workflows/_COMMON.md) 统一处理，实现选型由 [公共规则](rules/global-rules.md) 维护。
 4. 仅在派发、并行写入或自治执行时编译 `context-compile.mjs <T-id>`；范围、步骤、验证或隔离不明时先补齐交接条件。
 

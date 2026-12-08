@@ -12,6 +12,9 @@
 // 产物分 10 节:目标 / 看板行原文 / 引用文档 / 上下文读取计划 / 知识上下文 /
 // write_set / 验收判据 / 禁止事项 / 受阻协议 / 版本锚。知识映射可注明跳过；
 // task binding、write_set、当前步骤与 verify 缺失时 fail-closed，禁止生成伪完整 Packet。
+// 例外:scale_class=S 的 interactive 项目没有 modules.config.json 时编译「S 级单模块 Packet」——
+// 边界取项目根(控制面除外)，权威取 PRODUCT_SPEC/BACKLOG/DECISION_LOG，verify 明示未声明，
+// 不猜测命令；autonomous/并行仍要求显式 modules.config.json。
 //
 // 零依赖(纯 node:fs / node:crypto / node:child_process)。
 
@@ -28,6 +31,8 @@ const KNOWLEDGE_CFG = path.join(HERE, "knowledge.config.json");
 const MODULES_CFG = path.join(HERE, "modules.config.json");
 const RECONCILE_CFG = path.join(HERE, "reconcile.config.json");
 const PROGRESS = path.join(REPO, "orchestrator", "progress.json");
+const MANIFEST = path.join(REPO, "orchestrator", "ARTIFACT_MANIFEST.yaml");
+const S_CLASS_AUTHORITIES = ["PRODUCT_SPEC.md", "BACKLOG.md", "orchestrator/DECISION_LOG.md"];
 const CONTEXT_PLAN = path.join(HERE, "context-plan.mjs");
 const DEFAULT_MAX_BYTES = 24 * 1024;
 const MODULES_WARN_BYTES = 512 * 1024;
@@ -298,7 +303,34 @@ function validatedParallelLease(lease, key) {
   return Object.fromEntries(PARALLEL_LEASE_FIELDS.map((field) => [field, lease[field]]));
 }
 
+function scaleClass() {
+  if (!fs.existsSync(MANIFEST)) return null;
+  const match = fs.readFileSync(MANIFEST, "utf8").match(/^\s*scale_class\s*:\s*["']?([A-Za-z])\b/m);
+  return match ? match[1].toUpperCase() : null;
+}
+
+// S 级单模块:单人、交互、无并行派发，因此整个任务绑定到项目根这一个模块。
+// 控制面状态仍只经 taskctl/reconcile 等程序写入；verify 不在此猜测。
+function sClassControls() {
+  return {
+    sClass: true,
+    currentStep: null,
+    moduleIds: [`${taskId}（S 级单模块）`],
+    writeSet: ["."],
+    readSet: S_CLASS_AUTHORITIES.filter((relative) => fs.existsSync(path.join(REPO, relative))),
+    missingAuthorities: S_CLASS_AUTHORITIES.filter((relative) => !fs.existsSync(path.join(REPO, relative))),
+    exclusiveResources: [],
+    verifyCommands: [],
+    parallelLease: null,
+  };
+}
+
 function taskControls() {
+  if (!fs.existsSync(MODULES_CFG)) {
+    const reconcile = readControlJson(RECONCILE_CFG, "orchestrator/process/reconcile.config.json", {});
+    const autonomous = reconcile.execution_mode === "autonomous" || /^L[2-4]$/i.test(reconcile.autonomy_level ?? "");
+    if (scaleClass() === "S" && !autonomous && !fs.existsSync(PROGRESS)) return sClassControls();
+  }
   const config = readControlJson(MODULES_CFG, "orchestrator/process/modules.config.json");
   const modules = config.modules;
   if (!modules || typeof modules !== "object" || Array.isArray(modules)) {
@@ -442,6 +474,7 @@ function taskControls() {
   }
 
   return {
+    sClass: false,
     currentStep,
     moduleIds: bindings.map(([moduleId]) => moduleId),
     writeSet: [...new Set(writes)],
@@ -453,12 +486,20 @@ function taskControls() {
 }
 
 function writeSetSection(controls) {
+  if (controls.sClass) {
+    return "- `.`（S 级单模块：项目根内的业务代码、测试与 PRODUCT_SPEC.md；`orchestrator/` 控制面与 BACKLOG 状态列只经 taskctl 等程序写入）";
+  }
   return controls.writeSet.length
     ? controls.writeSet.map((item) => `- \`${item}\``).join("\n")
     : "(read-only; no writes allowed)";
 }
 
 function readSetSection(controls) {
+  if (controls.sClass) {
+    const lines = controls.readSet.map((item) => `- \`${item}\``);
+    for (const item of controls.missingAuthorities) lines.push(`- \`${item}\`（尚未建立；PLAN 产出后再读）`);
+    return lines.join("\n");
+  }
   return controls.readSet.length
     ? controls.readSet.map((item) => `- \`${item}\``).join("\n")
     : "(未声明额外 task-local read dependency)";
@@ -480,6 +521,13 @@ function parallelWorkerConstraints(controls) {
 }
 
 function verifySection(controls) {
+  if (controls.sClass) {
+    return [
+      "- [S 级单模块] 未声明 verify_commands（无 modules.config.json）；本 Packet 不猜测命令。",
+      "- 完成前运行项目实际的构建/测试命令，并把命令与结果作为 `taskctl.mjs complete <T-id> --evidence` 的证据。",
+      "- 需要派发、并行或自治执行时，先按 `modules.config.example.json` 建立 modules.config.json 声明 write_set 与 verify_commands。",
+    ].join("\n");
+  }
   return controls.verifyCommands
     .map(({ moduleId, command, legacy }) => `- [${legacy ? "legacy " : ""}模块 ${moduleId} · ${controls.currentStep}] \`${command}\``)
     .join("\n");
@@ -499,7 +547,7 @@ function placementSection(controls) {
     ? "不得触碰下方 write_set 之外的路径"
     : "read-only：不应触碰任何写路径";
   return [
-    `1. **谁拥有**：任务绑定 \`${controls.moduleIds.join(", ")}\`；当前步骤 \`${controls.currentStep}\`。`,
+    `1. **谁拥有**：任务绑定 \`${controls.moduleIds.join(", ")}\`；当前步骤 \`${controls.currentStep ?? "S 级单步"}\`。`,
     "2. **前端 / 后端 / 数据 / 宿主边界**：从当前代码树与项目权威确认实际落点；Packet 不替项目发明架构。",
     "3. **Create / Modify / Test**：首次编辑前，把本次创建、修改、测试文件解析到下方 write_set 内；这是会话内清单，不持久化。",
     `4. **不应触碰**：${forbidden}；主控制面仅按既有协议由主会话更新。`,
@@ -510,14 +558,15 @@ function placementSection(controls) {
 
 // ---------- 上下文读取计划 ----------
 // 调用同目录的确定性 planner，Packet 只记路径指针，不展开规则正文。
-function contextReadPlan(currentStep) {
+function contextReadPlan(controls) {
+  const currentStep = controls.currentStep;
   if (!fs.existsSync(CONTEXT_PLAN)) {
     console.error(`✗ 未找到 ${rel(CONTEXT_PLAN)}，无法生成上下文读取计划。`);
     process.exit(2);
   }
   const run = spawnSync(
     process.execPath,
-    [CONTEXT_PLAN, "--root", REPO, "--task", taskId, "--step", currentStep, "--json"],
+    [CONTEXT_PLAN, "--root", REPO, "--task", taskId, ...(currentStep ? ["--step", currentStep] : []), "--json"],
     { cwd: REPO, encoding: "utf8" },
   );
   if (run.status !== 0) {
@@ -542,6 +591,7 @@ function contextReadPlan(currentStep) {
       reads: parsed.required_reads,
       projectReads: parsed.required_project_reads,
       packCount: parsed.packs.length,
+      languages: Array.isArray(parsed.languages) ? parsed.languages : [],
       readRoot: parsed.read_root,
       compatibilityMode: parsed.compatibility_mode === true,
       diagnostic: typeof parsed.diagnostic === "string" ? parsed.diagnostic : null,
@@ -571,7 +621,7 @@ const backlogSha = crypto
   .digest("hex")
   .slice(0, 12);
 const controls = taskControls();
-const contextPlan = contextReadPlan(controls.currentStep);
+const contextPlan = contextReadPlan(controls);
 const contextReads = contextPlan.reads;
 const projectContextReads = contextPlan.projectReads;
 const contextMode = contextPlan.compatibilityMode ? "compat-full" : "adaptive";
@@ -595,7 +645,7 @@ const packetCore = `# Task Packet · ${taskId}
 
 - **任务**:${taskName || "(看板行未解析出任务名)"}
 - **一句话**:${oneLiner || "(看板行未解析出一句话)"}
-- **当前步骤**:${controls.currentStep}
+- **当前步骤**:${controls.currentStep ?? "S 级单步（无 modules.config.json，scale_class=S）"}
 - **任务绑定**:${controls.moduleIds.join(", ")}
 
 ### 执行环境（主控制面 lease）
@@ -618,6 +668,7 @@ ${docPaths.length ? docPaths.map((p) => `- \`${p}\``).join("\n") : "「文档」
 
 读取根：\`${contextPlan.readRoot}\`
 读取模式：${contextPlan.compatibilityMode ? `compat-full — ${contextPlan.diagnostic ?? "legacy policy"}` : "adaptive"}
+项目语言：${contextPlan.languages.length ? contextPlan.languages.map((item) => `${item.id}（${item.evidence}）`).join("、") : "未检测到受支持语言特征，不加载语言规范"}
 
 ${contextReads.length ? contextReads.map((p) => `- \`${p}\``).join("\n") : "(无额外读取路径)"}
 
@@ -679,6 +730,7 @@ function measurePacket(markdown) {
 
 const core = measurePacket(packetCore);
 const counts = {
+  packet_mode: controls.sClass ? "s-single-module" : "modules",
   context_mode: contextMode,
   required_reads_count: contextReads.length,
   required_project_reads_count: projectContextReads.length,
@@ -689,7 +741,7 @@ const packet = packetCore + `
 ### 上下文预算
 
 - 核心正文（除本节）｜UTF-8 ${core.packet_bytes} 字节 · ${core.line_count} 行 · 估算 ${core.estimated_tokens} tokens（字节数 ÷ 4，向上取整）
-- 读取模式 ${counts.context_mode}｜规则路径 ${counts.required_reads_count} · 项目权威路径 ${counts.required_project_reads_count} · write_set ${counts.write_set_count} · read_set ${counts.read_set_count}
+- 读取模式 ${counts.context_mode} · ${counts.packet_mode}｜规则路径 ${counts.required_reads_count} · 项目权威路径 ${counts.required_project_reads_count} · write_set ${counts.write_set_count} · read_set ${counts.read_set_count}
 `;
 const packetSize = measurePacket(packet);
 const stats = {
