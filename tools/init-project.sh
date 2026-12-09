@@ -169,12 +169,12 @@ print_update_command() {
   print_command "${args[@]}"
 }
 
-# Codex's project hook registry uses the same lifecycle names as Claude Code, but its commands
-# should be absolute: Codex does not promise CLAUDE_PROJECT_DIR-style environment variables.
-CODEX_HOOKS_JSON="$(TARGET="$TARGET" node - <<'NODE'
-const root = process.env.TARGET;
-const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-const command = (file) => `bash ${shellQuote(`${root}/.codex/hooks/${file}`)}`;
+# Codex's project hook registry uses the same lifecycle names as Claude Code, but Codex does not
+# promise a CLAUDE_PROJECT_DIR-style variable. Absolute paths broke on every other checkout, so the
+# command walks up from the session cwd to the nearest project that carries the hook script.
+# project-doctor.mjs recognises exactly this generated form; keep the two in sync.
+CODEX_HOOKS_JSON="$(node - <<'NODE'
+const command = (file) => `bash -c 'd="$PWD"; until [ -f "$d/.codex/hooks/${file}" ] || [ "$d" = / ]; do d=$(dirname "$d"); done; [ -f "$d/.codex/hooks/${file}" ] || exit 0; cd "$d" && exec bash .codex/hooks/${file}'`;
 const hooks = {
   SessionStart: [{ hooks: [{ type: 'command', command: command('session-start.sh') }] }],
   PreToolUse: [{ matcher: 'Edit|Write|MultiEdit', hooks: [{ type: 'command', command: command('backlog-guard.sh') }] }],
@@ -283,16 +283,17 @@ NODE
   fi
   CODEX_SETTINGS="$TARGET/.codex/hooks.json"
   if [ -e "$CODEX_SETTINGS" ]; then
-    if TARGET_ROOT="$TARGET" node - "$CODEX_SETTINGS" <<'NODE'
+    if node - "$CODEX_SETTINGS" <<'NODE'
 const fs = require('node:fs');
 const file = process.argv[2];
-const root = process.env.TARGET_ROOT;
 const value = JSON.parse(fs.readFileSync(file, 'utf8'));
 if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error('hooks.json 顶层必须是 object');
 if (!value.hooks || typeof value.hooks !== 'object' || Array.isArray(value.hooks)) value.hooks = {};
 const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-const command = (name) => `bash ${shellQuote(`${root}/.codex/hooks/${name}`)}`;
+const command = (name) => `bash -c 'd="$PWD"; until [ -f "$d/.codex/hooks/${name}" ] || [ "$d" = / ]; do d=$(dirname "$d"); done; [ -f "$d/.codex/hooks/${name}" ] || exit 0; cd "$d" && exec bash .codex/hooks/${name}'`;
+// Generated forms: the portable command above, or an older absolute `bash '<root>/.codex/hooks/x'`.
 const generatedCommand = (value, marker) => {
+  if (value === command(marker)) return true;
   if (!value.startsWith('bash ')) return false;
   const quoted = value.slice(5);
   let argument;

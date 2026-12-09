@@ -33,6 +33,10 @@ grep -q 'platform_execution_matrix' templates/SERVICE_CONTRACT_TEMPLATE.md \
   && ok "cross-platform host contract reaches templates + SHIP audit" \
   || bad "cross-platform host contract wiring missing"
 
+grep -q 'prompts/slice-review.md' workflows/v3-4-build.md && [ -f prompts/slice-review.md ] \
+  && grep -q '^## 子命令' SKILL.md \
+  && ok "slice review + subcommands wired" || bad "slice review or SKILL subcommands missing (sync rollback?)"
+
 # Timeout policy reaches the always-loaded core and public test/gate paths.
 grep -q 'timeout-budget-rules.md' rules/global-rules.md \
   && grep -q 'timeout-budget-rules' gates/13-tdd-gate.md \

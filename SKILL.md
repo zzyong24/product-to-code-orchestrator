@@ -48,6 +48,24 @@ bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <si
 
 新项目默认 `buildout`，不运行正式审核，持续实现、验证、集成和验收；稳定后经用户决定，用 `delivery-phase.mjs promote` 单向进入 `maintenance`，再对稳定行为的变化启用适用审核。
 
+## 子命令
+
+调用时可在 skill 名后跟一个子命令，只执行该步，完成后报告产物和建议的下一步并停下；不带子命令时按“继续”推进。子命令不跳过该步本身的检查。
+
+| 子命令 | 做什么 | 产物 |
+|---|---|---|
+| `init` | 初始化或 `--update`，跑通现有构建和测试作为绿基线 | 基线命令与结果 |
+| `plan` | 澄清需求，写产品总纲与看板 | `PRODUCT_SPEC.md`、`BACKLOG.md` |
+| `spec-review` | 用户点名时按 `prompts/spec-reviewer.md` 审产品总纲；buildout 默认不跑 | 发现清单 |
+| `contract` | 接口、数据与错误码契约 | 契约文档 |
+| `design` | 架构/流程图与切片 | 图与切片后的看板 |
+| `build [T-id]` | 实现一片：RED→GREEN→整理→片内 review→review 后重构→集成验证 | 该片 commit |
+| `review [T-id]` | 只做 [片内 review](prompts/slice-review.md)，不改代码 | 发现清单与结论行 |
+| `refactor [T-id]` | 按 review 发现做行为不变重构，重跑聚焦验证 | 重构 commit |
+| `test [T-id\|all]` | 跑聚焦或全量回归 | 测试输出 |
+| `ship` | 真实主线验收与交付结论 | SHIP 记录 |
+| `status` | 当前阶段、最上面的就绪任务、未决问题 | 状态摘要 |
+
 ## 交付底线与验收门禁
 
 - **可运行度**：真实交互对应真实操作和数据所有者；`PROJECT_CONTEXT.md` 的安装、运行、测试、构建命令须真实执行且退出码 `0`，UI 任务凭真实旅程报告经 `taskctl.mjs complete --evidence` 生成 `PASS:<12hex>`。模拟数据、局部测试、`reconcile --profile quick --read-only` 和模型自报通过不能冒充完整验收。

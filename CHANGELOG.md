@@ -2,6 +2,16 @@
 
 本框架的成长记录。定位:**个人快速起项目的可成长、可进化脚手架**(不是社区框架——横向对比结论见知识库《AI 开发流程框架横向对比》,2026-07-02)。版本升级时同步改 `VERSION`;`tools/selfcheck.sh` 校验两者一致,作为同步回滚的绊线之一。
 
+## 3.31.0 — 2026-12-09（子命令、片内 review 与可读性规范）
+
+- S 级任务包与语言规则包：按项目实际语言注入 `rules/lang/*.md`；`--local-exclude` 让控制面只写入 `.git/info/exclude`，已有业务仓或面试 Starter Repo 的 `git status` 只剩业务改动。
+- `SKILL.md` 增加子命令（`init`/`plan`/`spec-review`/`contract`/`design`/`build`/`review`/`refactor`/`test`/`ship`/`status`）：只执行指定步骤，报告产物后停；不带子命令仍按“继续”推进。
+- BUILD 每片新增片内 review（`prompts/slice-review.md`）：优先独立上下文审本片 diff 与真实路径行为，输出 blocker/nit 与一行结论；可读性与规范发现做 review 后重构。区别于 maintenance 正式审核，不建报告或审批。
+- 片内 review 清单加“安全”项；提交按片组织：`feat(<T-id>)` 实现加测试，`refactor(<T-id>)` 单独承载 review 后重构，正文末行是 review 结论。自治工作者同样执行片内 review。
+- 新增项目 README 模板（怎么跑、可复制的接口示例、代码地图、验证命令），首片缺失时补齐。
+- Codex 项目钩子不再写入机器绝对路径：命令从会话目录向上找到携带脚本的项目再执行，项目外静默退出；`--update` 把旧的绝对路径注册迁移为可移植形式，`project-doctor` 识别该形式不再报未知命令。
+- 注释要求改为同时面向人和代理：包职责、公开类型/方法文档注释、复杂分支写原因；每片同步 README 代码地图。Java、Go、Python、TypeScript、Rust 规则包统一补“命名与格式”“注释与文档”两节，自检加代码地图；Java 另含 REST 路径约定。
+
 ## 3.30.0 — 2026-10-20（规则随项目固定与检查分层）
 
 - 项目携带带内容哈希的规则包，规划器优先读取项目固定版本；保护本地修改，旧版外部路径明确诊断，不将版本号当作迁移完成。

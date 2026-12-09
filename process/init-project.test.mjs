@@ -435,6 +435,46 @@ test("explicit GitHub CI preserves customized workflows and update never execute
     "unreviewed candidates must never be installed as active GitHub workflows");
 });
 
+test("Codex hook registrations are portable across checkouts and migrate old absolute commands", (t) => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "init-project-hook-portable-"));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const target = path.join(parent, "origin checkout");
+  let result = run([target, "--triage", "S", "--topology", "single"]);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const registry = path.join(target, ".codex/hooks.json");
+  const commands = () => {
+    const hooks = JSON.parse(fs.readFileSync(registry, "utf8")).hooks;
+    return [hooks.SessionStart[0].hooks[0].command, hooks.PreToolUse[0].hooks[0].command];
+  };
+  for (const command of commands()) assert.equal(command.includes(parent), false, `machine path leaked: ${command}`);
+
+  // Move the project as a clone onto another machine would, then run hooks from a nested directory.
+  const moved = path.join(parent, "moved checkout");
+  fs.renameSync(target, moved);
+  const [sessionStart] = JSON.parse(fs.readFileSync(path.join(moved, ".codex/hooks.json"), "utf8")).hooks.SessionStart[0].hooks.map((h) => h.command);
+
+  // An old absolute registration is rewritten to the portable form on --update.
+  const old = JSON.parse(fs.readFileSync(path.join(moved, ".codex/hooks.json"), "utf8"));
+  old.hooks.SessionStart[0].hooks[0].command = `bash '${path.join(target, ".codex/hooks/session-start.sh")}'`;
+  fs.writeFileSync(path.join(moved, ".codex/hooks.json"), JSON.stringify(old));
+  result = run([moved, "--update"]);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const migrated = JSON.parse(fs.readFileSync(path.join(moved, ".codex/hooks.json"), "utf8")).hooks.SessionStart[0].hooks[0].command;
+  assert.equal(migrated, sessionStart);
+
+  const doctor = spawnSync(process.execPath, [path.join(moved, "orchestrator/process/project-doctor.mjs"), "--root", moved, "--json"], { encoding: "utf8" });
+  const codexFindings = JSON.parse(doctor.stdout).findings.filter((item) => item.path === ".codex/hooks.json");
+  assert.deepEqual(codexFindings, [], JSON.stringify(codexFindings));
+
+  fs.mkdirSync(path.join(moved, "src", "deep"), { recursive: true });
+  fs.writeFileSync(path.join(moved, "BACKLOG.md"), "| ID | 任务 | 状态 |\n|---|---|---|\n| T-001 | portable-hook-probe | 📋 |\n");
+  const invocation = spawnSync("bash", ["-c", sessionStart], { cwd: path.join(moved, "src", "deep"), encoding: "utf8" });
+  assert.equal(invocation.status, 0, invocation.stderr + invocation.stdout);
+  assert.match(invocation.stdout, /portable-hook-probe/);
+  const outside = spawnSync("bash", ["-c", sessionStart], { cwd: os.tmpdir(), encoding: "utf8" });
+  assert.equal(outside.status, 0, "outside any project the hook exits quietly");
+});
+
 test("Codex hook commands quote shell metacharacters in project paths, including during update", (t) => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "init-project-hook-quote-"));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));

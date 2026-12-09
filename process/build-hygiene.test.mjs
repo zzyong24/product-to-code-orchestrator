@@ -67,3 +67,50 @@ test("BUILD carries compact placement, naming, and comment hygiene without anoth
 test("obsolete duplicate backend TDD rule is removed from the active skill", () => {
   assert.equal(fs.existsSync(path.join(ROOT, "rules/backend-tdd-rules.md")), false);
 });
+
+test("BUILD 每片有片内 review 与 review 后重构，区别于 maintenance 正式审核", () => {
+  const build = read("workflows/v3-4-build.md");
+  const review = read("prompts/slice-review.md");
+
+  assert.match(build, /prompts\/slice-review\.md/);
+  assert.match(build, /片内 review[\s\S]{0,120}不是 maintenance 正式审核/);
+  assert.match(build, /review 后重构[\s\S]{0,40}不改行为/);
+  assert.match(build, /代码地图/);
+  assert.match(review, /独立上下文/);
+  assert.match(review, /自查/);
+  assert.match(review, /blocker[\s\S]*nit/);
+  assert.match(review, /review: <通过\|需修复>/);
+  assert.match(review, /不生成报告文件/);
+  assert.match(review, /\*\*安全\*\*[\s\S]{0,200}不拼接用户输入/);
+  assert.match(build, /feat\(<T-id>\)[\s\S]{0,120}refactor\(<T-id>\)/);
+  assert.match(build, /templates\/PROJECT_README_TEMPLATE\.md/);
+  const readme = read("templates/PROJECT_README_TEMPLATE.md");
+  for (const section of ["## 怎么跑", "## 接口示例", "## 代码地图", "## 验证"]) assert.ok(readme.includes(section), section);
+  assert.match(read("process/harness/coding-agent.md"), /prompts\/slice-review\.md/);
+});
+
+test("SKILL 子命令只执行单步并停，路由与项目入口一致", () => {
+  const skill = read("SKILL.md");
+  const router = read("prompts/stage-router.md");
+  const agents = read("AGENTS_TEMPLATE.md");
+
+  for (const command of ["init", "plan", "spec-review", "contract", "design", "build", "review", "refactor", "test", "ship", "status"]) {
+    assert.match(skill, new RegExp("\\| `" + command + "[ `]"), `SKILL.md 缺少子命令 ${command}`);
+  }
+  assert.match(skill, /只执行该步[\s\S]{0,60}停/);
+  assert.match(router, /子命令[\s\S]{0,40}只执行对应步骤/);
+  assert.match(agents, /子命令指定单步[\s\S]{0,20}即停/);
+});
+
+test("每个语言规则包都覆盖命名、格式、面向人的注释与代码地图", () => {
+  const docMarker = { java: /package-info\.java[\s\S]*Javadoc/, go: /Package task/, python: /docstring/, typescript: /TSDoc/, rust: /\/\/!/ };
+  for (const [lang, marker] of Object.entries(docMarker)) {
+    const pack = read(`rules/lang/${lang}.md`);
+    assert.match(pack, /## \d+\. 命名与格式/, `${lang} 缺命名与格式`);
+    assert.match(pack, /## \d+\. 注释与文档/, `${lang} 缺注释与文档`);
+    assert.match(pack, /## \d+\. 完成前自检[\s\S]*代码地图/, `${lang} 自检缺代码地图`);
+    assert.match(pack, /为什么这样做/, `${lang} 缺行内注释原因要求`);
+    assert.match(pack, /不复述代码/, `${lang} 缺不复述代码`);
+    assert.match(pack, marker, `${lang} 缺语言文档注释约定`);
+  }
+});

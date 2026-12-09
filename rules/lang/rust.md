@@ -57,8 +57,25 @@
 - 修复缺陷先写失败测试。
 - 完成前 `cargo fmt --check`、`cargo clippy -- -D warnings`、`cargo test` 全部通过。
 
-## 7. 完成前自检
+## 7. 命名与格式
+
+- 提交前运行 `cargo fmt`；`cargo clippy -- -D warnings` 保持通过。
+- 函数、变量、模块用 `snake_case`，类型和 trait 用 `UpperCamelCase`，常量和静态量用 `SCREAMING_SNAKE_CASE`。
+- 转换方法按代价命名：`as_` 廉价借用、`to_` 有开销的转换、`into_` 消耗所有权；getter 不加 `get_` 前缀；构造器用 `new` 或 `with_xxx`。
+- 魔法数字和字符串提为命名常量；限额、超时等可调值进配置。
+- 函数单一职责：超过约 50 行或嵌套超过 3 层时拆分，用 `?` 和提前返回减少嵌套。
+
+## 8. 注释与文档
+
+- crate 根和每个模块用 `//!` 说明职责与边界；库 crate 启用 `#![warn(missing_docs)]`。
+- `pub` 项用 `///` 写清行为；可能失败的函数加 `# Errors`，可能 panic 的加 `# Panics`，`unsafe fn` 加 `# Safety`。
+- 幂等、重试、并发、状态流转和业务特判处写行内注释，说明为什么这样做、保护什么不变量。
+- 注释随代码同步修改；不保留注释掉的代码；`TODO` 写明原因和任务 ID；不复述代码。
+
+## 9. 完成前自检
 
 - [ ] 生产路径无 `unwrap()`/`panic!`/`todo!`；`expect` 都写明不变量。
 - [ ] 错误类型带上下文且保留 source 链。
 - [ ] 无跨 `.await` 的同步锁守卫；每个 spawn 的任务都有等待或取消路径。
+- [ ] 模块有 `//!` 说明，`pub` 项有 `///` 文档，README 代码地图已更新。
+- [ ] 命名符合第 7 节；无魔法值、无注释掉的代码。

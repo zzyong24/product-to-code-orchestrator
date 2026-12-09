@@ -72,8 +72,29 @@ ArchUnit、错误码表）优先；本文件只补充社区高共识的硬边界
 - 多输入用 `@ParameterizedTest`；不用 `Thread.sleep` 等异步结果，用 Awaitility 或可控时钟。
 - 每个缺陷修复先写失败测试再修；`mvn test` / `./gradlew test` 全绿才算完成。
 
-## 9. 完成前自检
+## 9. 命名与格式
+
+- 项目已有格式化或静态检查配置（Spotless、google-java-format、Checkstyle）时提交前运行并保持通过；没有时遵循 Google Java Style 的常见约定，不为此新增插件。
+- 类型 `UpperCamelCase`，方法和变量 `lowerCamelCase`，常量 `UPPER_SNAKE_CASE`，包名全小写、无下划线。类型用名词，方法用动词短语，布尔用 `is`/`has`/`can` 前缀；不用拼音、自造缩写和单字母名（循环下标除外）。
+- 角色后缀全项目一致：`XxxController`、`XxxService`、`XxxRepository`、`XxxClient`、`XxxRequest`/`XxxResponse`、`XxxException`。
+- REST 路径用复数名词和 kebab-case（`/api/v1/solve-tasks/{taskId}`），动作由 HTTP 方法表达；JSON 字段 camelCase，与产品词表同名。
+- 4 空格缩进，行宽约 100；不用通配符 import；一个文件一个顶层类型。
+- 成员顺序：常量 → 字段 → 构造器 → public 方法 → private 方法。
+- 魔法数字和字符串提为命名常量或枚举；限额、超时、重试次数等可调值进配置。
+- 方法单一职责：超过约 50 行或 4 个以上参数时拆分或改用参数对象；嵌套超过 3 层时用卫语句提前返回。
+
+## 10. 注释与文档
+
+- 每个包有 `package-info.java`，一句话说明职责和边界（放什么、不放什么）。
+- public 类写 Javadoc：它代表什么、在哪条用户路径上被谁调用、是否线程安全。
+- public 方法写 Javadoc：做什么、`@param` 的约束、`@return` 的含义、`@throws` 的触发条件；简单访问器和 record 组件除外。
+- 幂等、重试、并发、状态流转和业务特判处写行内注释，说明为什么这样做、保护什么不变量。
+- 注释随代码同步修改；不保留注释掉的代码；`TODO` 写明原因和任务 ID；不写作者、日期（Git 已记录），不复述代码。
+
+## 11. 完成前自检
 
 - [ ] 无字段注入、无吞异常、无裸 `Optional.get()`、无事务内远程调用。
 - [ ] 写接口幂等且有唯一约束兜底；并发冲突有明确错误码。
-- [ ] 新增/修改行为有接口缝测试，项目构建与测试命令通过。
+- [ ] 命名、格式符合第 9 节；无通配符 import、无魔法值；项目格式化/静态检查通过。
+- [ ] 新增包有 `package-info.java`，public 类型和方法有 Javadoc，README 代码地图已更新。
+- [ ] 新增/修改行为有接口缝测试，`mvn verify` / `./gradlew build` 通过且无新增编译警告。
