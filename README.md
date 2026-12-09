@@ -24,6 +24,8 @@
 
 - **按需读取**：根据阶段、任务和配置返回需要阅读的资料路径，避免每次注入整套规则。
 - **语言规范按需**：按项目里的 `pom.xml`/`build.gradle`/`*.java`、`go.mod`、`package.json`/`tsconfig.json`、`pyproject.toml`/`requirements.txt`/`*.py`、`Cargo.toml` 自动注入 `rules/lang/` 下对应规范，未检测到的语言不加载。
+- **单步子命令**：`plan`、`build T-001`、`review T-001` 等只执行一步并停下，便于逐步检查；不带子命令时按“继续”推进。
+- **每片可审**：实现与测试通过后做片内 review（独立上下文优先）和行为不变的重构，提交历史分开显示 `feat` 与 `refactor`；注释写给人和代理，README 维护代码地图。
 - **轻量起步**：新项目以 `buildout` 推进实现和验收；稳定后由用户决定进入 `maintenance`，再启用适用的正式审核。
 - **规则随项目固定**：运行时和带内容哈希的规则包一起进入产品目录，搬迁后仍能定位材料。
 - **检查与执行分开**：快速只读审计检查状态、收据和漂移；完整检查执行项目配置的验证命令，并报告预算、耗时与失败。
@@ -70,6 +72,26 @@ git clone https://github.com/zzyong24/product-to-code-orchestrator.git \
 > 使用 $product-to-code-orchestrator，在指定产品目录实现一个本地日期待办工具。先确认现有代码与产品范围，再完成实现和验证。
 
 > 使用这个 Skill 恢复已有项目，从依赖就绪的任务继续，复用已有配置。
+
+### 子命令速查
+
+在 skill 名后跟子命令，只执行这一步，报告产物和下一步后停下。Claude Code 写作 `/product-to-code-orchestrator build T-001`，Codex 写作 `$product-to-code-orchestrator build T-001`。
+
+| 子命令 | 做什么 | 产物 |
+|---|---|---|
+| `init` | 初始化或更新脚手架，跑通现有构建和测试作为基线 | 基线命令与结果 |
+| `plan` | 先列 5–7 个按影响排序的待澄清问题及默认假设，回答后写产品总纲与看板 | 问题清单、`PRODUCT_SPEC.md`、`BACKLOG.md` |
+| `spec-review` | 点名时审产品总纲；建设模式默认不跑 | 发现清单 |
+| `contract` | 接口、数据与错误码契约 | 契约文档 |
+| `design` | 架构/流程图与切片 | 图与切片后的看板 |
+| `build T-001` | 一片：RED→GREEN→整理→片内 review→review 后重构→集成验证 | `feat`（及有修改时的 `refactor`）提交 |
+| `review T-001` | 只做片内 review，不改代码 | 发现清单与结论行 |
+| `refactor T-001` | 按 review 发现做行为不变重构并重跑聚焦验证 | `refactor` 提交 |
+| `test [T-001\|all]` | 聚焦或全量回归 | 测试输出 |
+| `ship` | 真实主线验收与交付结论 | 交付记录 |
+| `status` | 当前阶段、下一个就绪任务、未决问题 | 状态摘要 |
+
+片内 review 清单见 [prompts/slice-review.md](prompts/slice-review.md)；项目 README 骨架见 [templates/PROJECT_README_TEMPLATE.md](templates/PROJECT_README_TEMPLATE.md)。
 
 Agent 先定位产品目录、当前阶段与授权，再读取需要的材料。Skill 本身不提供模型账号或 API 服务；模型与外部工具由宿主提供。项目配置的完整验证命令可能使用网络或第三方服务。
 
@@ -140,7 +162,7 @@ bash tools/init-project.sh /path/to/my-product --update
 bash tools/selfcheck.sh
 ```
 
-v3.30.0 已通过 349 项源码测试，以及独立的临时目录初始化、迁移和失败恢复验证。此次验证不等于所有产品、操作系统或 Agent 宿主都已验收，也没有测量速度或成功率提升。
+v3.31.0 已通过 371 项源码测试（`tools/selfcheck.sh` 全部通过）。v3.30.0 曾另做独立的临时目录初始化、迁移和失败恢复验证；3.31.0 的新增内容为作者自测，独立行为验证未完成。此次验证不等于所有产品、操作系统或 Agent 宿主都已验收，也没有测量速度或成功率提升。
 
 - 收据绑定证据内容；模拟数据和模型自报不能代替真实业务验收。
 - hook 覆盖依赖宿主，直接 shell/IDE 写入可能绕过即时检查。

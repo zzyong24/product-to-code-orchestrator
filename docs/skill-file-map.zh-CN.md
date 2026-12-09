@@ -1,6 +1,6 @@
 # 模块与文件地图：这个 skill 的每一层由谁使用
 
-本地图对应 **3.30.0**，配合 [日期待办实操教程](./user-guide.zh-CN.md) 阅读。教程解释一次开发怎样发生；这里用于回答“这个文件负责什么、什么时候才用、应该改哪一处”。
+本地图对应 **3.31.0**，配合 [日期待办实操教程](./user-guide.zh-CN.md) 阅读。教程解释一次开发怎样发生；这里用于回答“这个文件负责什么、什么时候才用、应该改哪一处”。
 
 除明确写出“产品目录”外，下表路径均相对 **skill 源码目录**。文件名与命令保留原名，便于检索。表中的例子是使用场景，不表示这些功能已在示例产品中实现。
 
@@ -71,6 +71,7 @@
 | `change-control.md` | 评估需求变更影响，更新相应事实 | 待办从本地使用扩展为多人共享 |
 | `spec-cross-audit.md` | 检查需求、契约、页面等文件是否相互矛盾 | 产品说日期可选，接口却要求必填 |
 | `spec-reviewer.md` | 在适用条件下执行规格评审 | 维护阶段修改已稳定行为 |
+| `slice-review.md` | BUILD 每片的代码与行为审查：七项清单、blocker/nit、结论行与 review 后重构 | T-001 测试变绿后、提交前；或 `review` 子命令 |
 | `spec-reviewer.schema.json` | 定义评审结果的数据格式 | 评审工具校验结构化输出；不是自然语言指令 |
 | `subagent-dispatch.md` | 编写有边界、可验证的委派任务 | 已决定委派一个独立子任务 |
 | `external-skill-dispatch.md` | 选择宿主实际可用的外部能力并约束交接 | 需要浏览器验证或设计能力 |
@@ -103,6 +104,7 @@
 | `parallel-collab-rules.md` | 多 Agent 写入隔离和集成 | 两个任务不能同时改同一入口却互不知情 |
 | `program-orchestration-rules.md` | 多项目的依赖与共同交付 | 网页项目和独立服务必须联合验收 |
 | `field-lessons.md` | 少量已提炼的通用现场教训 | 查类似故障的机制，避免搬入无关历史细节 |
+| `lang/*.md` | Java、Go、Python、TypeScript、Rust 的工程规范：分层、错误、并发、测试、命名与格式、注释与文档 | 项目有 `pom.xml` 时只加载 `lang/java.md` |
 
 ## 六、检查层：怎样判断可以继续
 
@@ -260,6 +262,7 @@
 | `PRODUCT_SPEC_TEMPLATE.md` | `PRODUCT_SPEC.md`：方向、范围、需求、验收 | 新建或澄清产品 |
 | `PRODUCT_VOCABULARY_TEMPLATE.md` | `PRODUCT_VOCABULARY.md`：用户文案与状态叫法 | 保证页面不用内部术语解释业务 |
 | `PROJECT_CONTEXT_TEMPLATE.md` | `PROJECT_CONTEXT.md`：实际环境、启动与验证命令 | 项目具备真实运行方式后 |
+| `PROJECT_README_TEMPLATE.md` | 项目 `README.md`：怎么跑、可复制的接口示例、代码地图、验证命令 | 首片时项目 README 缺这些内容 |
 | `SERVICE_CONTRACT_TEMPLATE.md` | `SERVICE_CONTRACT.md`：操作、输入输出、错误及责任 | 定义存储或服务行为；小项目可内嵌 |
 | `BACKEND_SPEC_TEMPLATE.md` | `BACKEND_SPEC.md`：后端实现约定 | 确有后端时 |
 | `LIGHT_DOMAIN_MODEL_TEMPLATE.md` | `LIGHT_DOMAIN_MODEL.md`：实体与关系 | 领域概念复杂到需要单独解释时 |

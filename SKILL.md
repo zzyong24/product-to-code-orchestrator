@@ -45,7 +45,7 @@ bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <si
 | 子命令 | 做什么 | 产物 |
 |---|---|---|
 | `init` | 初始化或 `--update`，跑通现有构建和测试作为绿基线 | 基线命令与结果 |
-| `plan` | 澄清需求，写产品总纲与看板 | `PRODUCT_SPEC.md`、`BACKLOG.md` |
+| `plan` | 先列 5–7 个按影响排序的待澄清问题及默认假设，回答后写产品总纲与看板 | 问题清单、`PRODUCT_SPEC.md`、`BACKLOG.md` |
 | `spec-review` | 用户点名时按 `prompts/spec-reviewer.md` 审产品总纲；buildout 默认不跑 | 发现清单 |
 | `contract` | 接口、数据与错误码契约 | 契约文档 |
 | `design` | 架构/流程图与切片 | 图与切片后的看板 |

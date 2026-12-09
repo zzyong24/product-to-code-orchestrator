@@ -114,3 +114,26 @@ test("每个语言规则包都覆盖命名、格式、面向人的注释与代�
     assert.match(pack, marker, `${lang} 缺语言文档注释约定`);
   }
 });
+
+test("片内 review 在检查门、自治工作者、PLAN 与面向人的文档中口径一致", () => {
+  const gate = read("gates/13-tdd-gate.md");
+  const worker = read("process/harness/coding-agent.md");
+  const build = read("workflows/v3-4-build.md");
+  const plan = read("workflows/v3-1-plan.md");
+  const readme = read("README.md");
+
+  assert.match(gate, /slice-review\.md[\s\S]{0,160}未修复 blocker 时不得 PASS/);
+  assert.match(worker, /refactor` 提交[\s\S]{0,80}--commit <最后一个提交>/);
+  assert.doesNotMatch(worker, /创建一个提交/);
+  assert.match(build, /第 3 步的整理合成一个 `feat/);
+  assert.match(build, /没有修改就不建空提交/);
+  assert.match(plan, /5–7 个待澄清问题[\s\S]{0,80}默认假设/);
+  assert.match(readme, /### 子命令速查/);
+  for (const command of ["init", "plan", "build T-001", "review T-001", "refactor T-001", "status"]) {
+    assert.ok(readme.includes("| `" + command), `README 速查缺 ${command}`);
+  }
+  const version = read("VERSION").trim();
+  for (const doc of ["docs/user-guide.zh-CN.md", "docs/skill-file-map.zh-CN.md"]) {
+    assert.ok(read(doc).includes(version), `${doc} 未对应 ${version}`);
+  }
+});
