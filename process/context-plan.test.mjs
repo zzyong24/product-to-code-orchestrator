@@ -786,3 +786,71 @@ test("relocated project in a spaced directory plans every stage and compiles pac
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /拒绝回退/);
 });
+
+test("语言规范只按项目真实特征注入，未检测到的语言绝不进入读取计划", () => {
+  const root = fixture({ stage: "4-build" });
+  const langReads = (result) => result.required_reads.filter((item) => item.startsWith("rules/lang/"));
+
+  let result = json(plan(root));
+  assert.deepEqual(result.languages, []);
+  assert.deepEqual(langReads(result), []);
+
+  fs.writeFileSync(path.join(root, "pom.xml"), "<project/>\n");
+  result = json(plan(root));
+  assert.deepEqual(result.languages, [{ id: "java", evidence: "pom.xml" }]);
+  assert.deepEqual(langReads(result), ["rules/lang/java.md"]);
+  assert.ok(result.packs.some((pack) => pack.id === "lang-java" && /pom\.xml/.test(pack.reason)));
+
+  // 依赖、构建产物、控制面和隐藏目录不是项目语言证据。
+  for (const ignored of ["node_modules/x/package.json", "target/gen/Cargo.toml", ".venv/lib/a.py", "orchestrator/go.mod"]) {
+    fs.mkdirSync(path.join(root, path.dirname(ignored)), { recursive: true });
+    fs.writeFileSync(path.join(root, ignored), "\n");
+  }
+  result = json(plan(root));
+  assert.deepEqual(langReads(result), ["rules/lang/java.md"]);
+
+  const markers = {
+    "services/api/go.mod": "go",
+    "web/tsconfig.json": "typescript",
+    "tools/requirements.txt": "python",
+    "engine/Cargo.toml": "rust",
+  };
+  for (const relative of Object.keys(markers)) {
+    fs.mkdirSync(path.join(root, path.dirname(relative)), { recursive: true });
+    fs.writeFileSync(path.join(root, relative), "\n");
+  }
+  result = json(plan(root));
+  assert.deepEqual(result.languages.map((item) => item.id), ["java", "go", "typescript", "python", "rust"]);
+  assert.deepEqual(langReads(result), [
+    "rules/lang/java.md",
+    "rules/lang/go.md",
+    "rules/lang/typescript.md",
+    "rules/lang/python.md",
+    "rules/lang/rust.md",
+  ]);
+  assert.deepEqual(json(plan(root)), result, "detection is deterministic");
+});
+
+test("源码后缀可识别无构建文件的 Java/Python 项目；compat-full 也不全量灌入语言规范", () => {
+  const root = fixture();
+  fs.mkdirSync(path.join(root, "src"), { recursive: true });
+  fs.writeFileSync(path.join(root, "src", "App.java"), "class App {}\n");
+  let result = json(plan(root));
+  assert.deepEqual(result.languages, [{ id: "java", evidence: "src/App.java" }]);
+
+  const configPath = path.join(root, "orchestrator", "process", "reconcile.config.json");
+  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  delete config.context_policy;
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  result = json(plan(root));
+  assert.equal(result.compatibility_mode, true);
+  assert.deepEqual(result.required_reads.filter((item) => item.startsWith("rules/lang/")), ["rules/lang/java.md"]);
+});
+
+test("语言规则是精炼硬规矩：每份 60–120 行", () => {
+  for (const id of ["java", "go", "typescript", "python", "rust"]) {
+    const raw = fs.readFileSync(path.join(SKILL, "rules", "lang", `${id}.md`), "utf8");
+    const lines = raw.trimEnd().split("\n").length;
+    assert.ok(lines >= 60 && lines <= 120, `rules/lang/${id}.md has ${lines} lines`);
+  }
+});

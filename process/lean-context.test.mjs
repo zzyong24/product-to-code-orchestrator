@@ -98,7 +98,7 @@ function commitAll(root, message) {
 }
 
 test("高频入口、路由和产品总纲模板都有硬上下文预算", () => {
-  assert.equal(words("SKILL.md") <= 7000, true, `SKILL.md=${words("SKILL.md")} bytes`);
+  assert.equal(words("SKILL.md") <= 7500, true, `SKILL.md=${words("SKILL.md")} bytes`);
   assert.equal(words("AGENTS_TEMPLATE.md") <= 3000, true, `AGENTS_TEMPLATE=${words("AGENTS_TEMPLATE.md")} bytes`);
   assert.equal(words("prompts/stage-router.md") <= 3000, true, `stage-router=${words("prompts/stage-router.md")} bytes`);
   assert.equal(words("templates/PRODUCT_SPEC_TEMPLATE.md") <= 7000, true, `PRODUCT_SPEC template=${words("templates/PRODUCT_SPEC_TEMPLATE.md")} bytes`);

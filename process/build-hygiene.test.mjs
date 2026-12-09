@@ -95,7 +95,7 @@ test("SKILL 子命令只执行单步并停，路由与项目入口一致", () =>
   const agents = read("AGENTS_TEMPLATE.md");
 
   for (const command of ["init", "plan", "spec-review", "contract", "design", "build", "review", "refactor", "test", "ship", "status"]) {
-    assert.match(skill, new RegExp("\\| `" + command + "[ `]"), `SKILL.md 缺少子命令 ${command}`);
+    assert.match(skill, new RegExp("`" + command + "[ `]"), `SKILL.md 缺少子命令 ${command}`);
   }
   assert.match(skill, /只执行该步[\s\S]{0,60}停/);
   assert.match(router, /子命令[\s\S]{0,40}只执行对应步骤/);

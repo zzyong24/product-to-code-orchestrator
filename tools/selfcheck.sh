@@ -47,9 +47,9 @@ grep -q 'timeout-budget-rules.md' rules/global-rules.md \
 
 # 2b) 入口按 UTF-8 字节计量，避免中文被空格分词低估。
 skill_words=$(wc -c < SKILL.md | tr -d ' ')
-[ "$skill_words" -le 7000 ] \
-  && ok "SKILL.md compact: $skill_words/7000 bytes" \
-  || bad "SKILL.md bloated: $skill_words words (limit 7000 bytes; move detail to conditional rules/gates)"
+[ "$skill_words" -le 7500 ] \
+  && ok "SKILL.md compact: $skill_words/7500 bytes" \
+  || bad "SKILL.md bloated: $skill_words words (limit 7500 bytes, raised in 3.31.0 to carry the subcommand list; move detail to conditional rules/gates)"
 agents_words=$(wc -c < AGENTS_TEMPLATE.md | tr -d ' ')
 [ "$agents_words" -le 3000 ] \
   && ok "AGENTS_TEMPLATE.md compact: $agents_words/3000 bytes" \
@@ -158,6 +158,21 @@ grep -q 'context-plan.mjs' prompts/stage-router.md \
   && ok "stage-router uses pointer-only adaptive reads" \
   || bad "stage-router lost context-plan pointer wiring"
 grep -q 'PreToolUse' process/harness/settings.autonomous.json && ok "risk-hook mounted" || bad "risk-hook unmounted"
+lang_fail=0
+for lang in java go typescript python rust; do
+  f="rules/lang/$lang.md"
+  [ -f "$f" ] || { lang_fail=1; continue; }
+  lines=$(wc -l < "$f" | tr -d ' ')
+  { [ "$lines" -ge 60 ] && [ "$lines" -le 120 ]; } || lang_fail=1
+  grep -q "\"lang-$lang\"" process/context-plan.mjs && grep -q "rules/lang/$lang.md" process/context-plan.mjs || lang_fail=1
+done
+[ "$lang_fail" -eq 0 ] \
+  && ok "language rules (java/go/typescript/python/rust) are compact and detection-gated in context-plan" \
+  || bad "language rule files missing, out of 60-120 lines, or not wired into context-plan"
+grep -q 'local-exclude' tools/init-project.sh && grep -q 'info/exclude' tools/init-project.sh \
+  && grep -q 'local-exclude' SKILL.md && grep -q 'local-exclude' README.md \
+  && ok "--local-exclude keeps scaffold out of business commits and is documented" \
+  || bad "--local-exclude wiring or documentation missing"
 grep -q 'program_completion_required=true' workflows/v3-5-ship.md \
   && grep -q 'program-gate.mjs --execute' gates/14-integration-gate.md \
   && grep -q 'program-orchestration-rules.md' process/context-plan.mjs \

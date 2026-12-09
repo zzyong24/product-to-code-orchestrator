@@ -129,4 +129,7 @@ test("source bundle covers every planner pack reference", () => {
     assert.ok(bundle.manifest.files[reference], `planner requires ${reference}`);
   }
   assert.ok(bundle.manifest.files["process/README.md"], "pack keeps the installation/check-budget guidance linked by SKILL");
+  for (const id of ["java", "go", "typescript", "python", "rust"]) {
+    assert.ok(bundle.manifest.files[`rules/lang/${id}.md`], `language rules ${id} are hash-pinned in the bundle`);
+  }
 });

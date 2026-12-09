@@ -262,7 +262,7 @@
 | `PRODUCT_SPEC_TEMPLATE.md` | `PRODUCT_SPEC.md`：方向、范围、需求、验收 | 新建或澄清产品 |
 | `PRODUCT_VOCABULARY_TEMPLATE.md` | `PRODUCT_VOCABULARY.md`：用户文案与状态叫法 | 保证页面不用内部术语解释业务 |
 | `PROJECT_CONTEXT_TEMPLATE.md` | `PROJECT_CONTEXT.md`：实际环境、启动与验证命令 | 项目具备真实运行方式后 |
-| `PROJECT_README_TEMPLATE.md` | 项目 `README.md`：怎么跑、可复制的接口示例、代码地图、验证命令 | 首片时项目 README 缺这些内容 |
+| `PROJECT_README_TEMPLATE.md` | 项目 `README.md`：怎么跑、可复制的接口示例、代码地图、仓库总索引、验证命令 | 新项目初始化时生成（`--local-exclude` 除外）；首片时补齐缺失内容 |
 | `SERVICE_CONTRACT_TEMPLATE.md` | `SERVICE_CONTRACT.md`：操作、输入输出、错误及责任 | 定义存储或服务行为；小项目可内嵌 |
 | `BACKEND_SPEC_TEMPLATE.md` | `BACKEND_SPEC.md`：后端实现约定 | 确有后端时 |
 | `LIGHT_DOMAIN_MODEL_TEMPLATE.md` | `LIGHT_DOMAIN_MODEL.md`：实体与关系 | 领域概念复杂到需要单独解释时 |

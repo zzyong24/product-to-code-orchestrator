@@ -18,13 +18,13 @@ description: 将产品想法、设计稿或已有需求推进为可运行产品�
 | `M`（多模块产品） | 2+ 独立业务域协同，需模块规格与物理边界 | 按实际模块用 `tools/init-module.sh` 维护 `docs/features/<slug>/`、`docs/INDEX.md` 与 `boundaries.config.json` |
 | `L`（跨边界/多仓） | 强模块隔离、高并发演进或 `multi` 拓扑 | 激活 `architecture` 包；`multi` 须配 `--program-id` 并过跨仓完成门 |
 
-规模不由页面数量决定。新项目显式传入 `--triage <S|M|L>`（未传时脚本历史兼容缺省为 `M`，微型工具/MVP 必传 `--triage S`）与 `--topology <single|multi>`：
+规模不由页面数量决定；`--triage` 未传时兼容缺省为 `M`，微型工具/MVP 必传 `S`：
 
 ```bash
 bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <single|multi> --name <name>
 ```
 
-`multi` 还需 `--program-id`。已有项目用 `--update` 更新，保护自有配置、记录和 `AGENTS.md`；核对运行时基线、固定规则包与迁移诊断。GitHub CI 用 `--ci github` 显式接入，远端启用另行核实。
+`multi` 还需 `--program-id`；已有业务仓或面试 Starter 加 `--local-exclude`，控制面只写 `.git/info/exclude`。已有项目用 `--update` 更新，保护自有配置、记录和 `AGENTS.md`；核对运行时基线、固定规则包与迁移诊断。GitHub CI 用 `--ci github` 显式接入，远端启用另行核实。
 
 ## 事实归属
 
@@ -50,21 +50,15 @@ bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <si
 
 ## 子命令
 
-调用时可在 skill 名后跟一个子命令，只执行该步，完成后报告产物和建议的下一步并停下；不带子命令时按“继续”推进。子命令不跳过该步本身的检查。
+skill 名后跟子命令时只执行该步（含其检查），报告产物与下一步后停；不带时按“继续”推进。
 
-| 子命令 | 做什么 | 产物 |
-|---|---|---|
-| `init` | 初始化或 `--update`，跑通现有构建和测试作为绿基线 | 基线命令与结果 |
-| `plan` | 先列 5–7 个按影响排序的待澄清问题及默认假设，回答后写产品总纲与看板 | 问题清单、`PRODUCT_SPEC.md`、`BACKLOG.md` |
-| `spec-review` | 用户点名时按 `prompts/spec-reviewer.md` 审产品总纲；buildout 默认不跑 | 发现清单 |
-| `contract` | 接口、数据与错误码契约 | 契约文档 |
-| `design` | 架构/流程图与切片 | 图与切片后的看板 |
-| `build [T-id]` | 实现一片：RED→GREEN→整理→片内 review→review 后重构→集成验证 | 该片 commit |
-| `review [T-id]` | 只做 [片内 review](prompts/slice-review.md)，不改代码 | 发现清单与结论行 |
-| `refactor [T-id]` | 按 review 发现做行为不变重构，重跑聚焦验证 | 重构 commit |
-| `test [T-id\|all]` | 跑聚焦或全量回归 | 测试输出 |
-| `ship` | 真实主线验收与交付结论 | SHIP 记录 |
-| `status` | 当前阶段、最上面的就绪任务、未决问题 | 状态摘要 |
+- `init`：初始化或 `--update`，跑通基线
+- `plan`：先列 5–7 个按影响排序的待澄清问题与默认假设，再写总纲与看板
+- `spec-review`：点名时审总纲
+- `contract` / `design`：契约；架构图与切片
+- `build [T-id]`：RED→GREEN→整理→[片内 review](prompts/slice-review.md)→review 后重构→集成验证
+- `review` / `refactor [T-id]`：只审不改；按发现做行为不变重构
+- `test [T-id|all]` / `ship` / `status`：回归；交付验收；当前阶段与下一任务
 
 ## 交付底线与验收门禁
 
@@ -81,6 +75,6 @@ bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <si
 
 界面、架构、知识层、研究、自治和跨项目控制由规划器及其结构化配置激活。迁移、不可逆操作和发布按实际影响验证。追溯、范围、威胁、审核等记录只有对应条件成立才创建，缺少休眠材料不是缺陷。
 
-日常控制面核对使用 `reconcile --profile quick --read-only`；完整验证使用项目真实命令和适用的 full 检查。快速通过不代表未执行的 lessons 或真实旅程通过，预算与副作用边界见 [过程层说明](process/README.md)。需要外部工具或技能时，参考 [外部能力选用](prompts/external-skill-dispatch.md)，先核对宿主实际可用能力。
+完整验证用项目真实命令和适用的 full 检查；快速审计不代表 lessons 或真实旅程通过，预算与副作用边界见 [过程层说明](process/README.md)。需要外部工具或技能时，参考 [外部能力选用](prompts/external-skill-dispatch.md)，先核对宿主实际可用能力。
 
 维护本 skill 或发现脚手架自身异常时运行 `bash tools/selfcheck.sh`。普通产品任务不重复运行 skill 源码测试。

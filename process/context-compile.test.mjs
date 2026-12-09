@@ -583,3 +583,84 @@ test("modules.config.json size warning uses a 512 KiB boundary without changing 
   assert.equal(JSON.parse(large.stdout).budget_exceeded, false);
   assert.equal(fs.statSync(configPath).size, limit + 1);
 });
+
+function sClassFixture(t, { executionMode = "interactive", manifestClass = "S", files = {} } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "context-compile-s-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const processDir = path.join(root, "orchestrator", "process");
+  fs.mkdirSync(processDir, { recursive: true });
+  for (const file of ["context-compile.mjs", "context-plan.mjs", "rule-bundle.mjs"]) {
+    fs.copyFileSync(path.join(HERE, file), path.join(processDir, file));
+  }
+  fs.writeFileSync(
+    path.join(root, "orchestrator", "ARTIFACT_MANIFEST.yaml"),
+    `project:\n  current_stage: "1-plan"\n\n# Scale triage\nscale_class: "${manifestClass}"\n`,
+  );
+  fs.writeFileSync(path.join(root, "orchestrator", "DECISION_LOG.md"), "# Decision Log\n");
+  fs.writeFileSync(
+    path.join(processDir, "reconcile.config.json"),
+    `${JSON.stringify({
+      execution_mode: executionMode,
+      autonomy_level: executionMode === "autonomous" ? "L2" : "interactive",
+      context_policy: { mode: "adaptive", project_packs: [] },
+    }, null, 2)}\n`,
+  );
+  fs.writeFileSync(path.join(processDir, ".skill-version"), `version=test\nskill_dir=${SKILL}\n`);
+  fs.writeFileSync(
+    path.join(root, "BACKLOG.md"),
+    "| ID | 任务 | 状态 | 文档 | 一句话 |\n| --- | --- | --- | --- | --- |\n| T-001 | 下单接口 | 📋 | — | 实现下单 |\n",
+  );
+  for (const [relative, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    fs.writeFileSync(path.join(root, relative), content);
+  }
+  return root;
+}
+
+test("scale_class=S without modules.config.json compiles a lean single-module Packet and exits 0", (t) => {
+  const root = sClassFixture(t, { files: { "pom.xml": "<project/>\n", "PRODUCT_SPEC.md": "# Spec\n" } });
+  const result = run(root, "T-001", "--stats-json");
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const stats = JSON.parse(result.stdout);
+  assert.equal(stats.packet_mode, "s-single-module");
+  assert.equal(stats.step, null);
+  assert.equal(stats.write_set_count, 1);
+  assert.equal(stats.read_set_count, 3, "PRODUCT_SPEC.md + BACKLOG.md + DECISION_LOG.md");
+  assert.equal(stats.budget_exceeded, false);
+  const packet = packetAt(root, "T-001");
+  assert.match(packet, /S 级单模块/);
+  for (const authority of ["PRODUCT_SPEC.md", "BACKLOG.md", "orchestrator/DECISION_LOG.md"]) {
+    assert.ok(packet.includes(`\`${authority}\``), `packet must point to ${authority}`);
+  }
+  assert.match(packet, /rules\/lang\/java\.md/, "detected Java rules flow from context-plan");
+  assert.doesNotMatch(packet, /rules\/lang\/(?:go|typescript|python|rust)\.md/);
+  assert.match(packet, /项目语言：java（pom\.xml）/);
+  assert.match(packet, /不猜测命令/, "verify stays explicit instead of a guessed default");
+
+  const second = run(root, "T-001", "--stats-json");
+  assert.equal(second.stdout, result.stdout, "S Packet stays deterministic");
+});
+
+test("S Packet marks a missing PRODUCT_SPEC.md instead of dropping the authority", (t) => {
+  const root = sClassFixture(t);
+  const result = run(root, "T-001");
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const packet = packetAt(root, "T-001");
+  assert.match(packet, /`PRODUCT_SPEC\.md`（尚未建立/);
+  assert.match(packet, /未检测到受支持语言特征/);
+});
+
+test("missing modules.config.json still fails closed for M/L and for autonomous S", async (t) => {
+  await t.test("M project", (tt) => {
+    const root = sClassFixture(tt, { manifestClass: "M" });
+    const result = run(root, "T-001");
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /缺少 orchestrator\/process\/modules\.config\.json/);
+  });
+  await t.test("autonomous S project", (tt) => {
+    const root = sClassFixture(tt, { executionMode: "autonomous" });
+    const result = run(root, "T-001");
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /modules\.config\.json/);
+  });
+});
