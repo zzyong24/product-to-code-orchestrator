@@ -8,6 +8,8 @@
 
 首次测试即通过时核查它是否覆盖了待修行为，不为制造红色结果破坏正常代码。不得排除失败用例、放宽断言或伪造过去的 RED。
 
+GREEN 后按 [片内 review](../prompts/slice-review.md) 审本片 diff 与真实路径行为。证据含结论行 `review: … · <独立|自查>`；仍有未修复 blocker 时不得 PASS。review 后重构只改结构，实际修改后重跑聚焦验证。
+
 共享代码变化扩大相关回归；真实数据、UI 状态和跨层链路变化运行真实旅程。操作系统集成按 platform_execution_matrix 核对命令/API、无 shell 参数路径、完成语义、不支持情况和用户文案。
 
 超时相关改动按 [timeout-budget-rules](../rules/timeout-budget-rules.md) 验证完整公共入口及恢复状态，模拟不代替真实平台证据。
