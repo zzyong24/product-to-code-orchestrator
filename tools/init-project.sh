@@ -77,7 +77,7 @@ TODAY="$(date +%F)"
 
 is_runtime_source() {
   case "$1" in
-    *.test.mjs|README.md|*/README.md|harness/semantics-test.sh) return 1 ;;
+    *.test.mjs|test-support/*|README.md|*/README.md|harness/semantics-test.sh) return 1 ;;
     *) return 0 ;;
   esac
 }
@@ -234,7 +234,7 @@ if [ "$UPDATE" = "1" ]; then
   # files in the project copy that no longer exist in the skill — left as-is, but surfaced
   while IFS= read -r f; do
     rel="${f#"$PROC/"}"
-    case "$rel" in .skill-version|.vendor-manifest.json|rule-bundle/*|*.config.json|*-baseline.json|*.test.mjs|README.md|*/README.md|harness/semantics-test.sh) continue;; esac
+    case "$rel" in .skill-version|.vendor-manifest.json|rule-bundle/*|*.config.json|*-baseline.json|*.test.mjs|test-support/*|README.md|*/README.md|harness/semantics-test.sh) continue;; esac
     [ -e "$SKILL/process/$rel" ] || echo "· stale (not in skill anymore, left as-is): orchestrator/process/$rel"
   done < <(find "$PROC" -type f)
   node "$SKILL/tools/engine-vendor-guard.mjs" snapshot "$SKILL/process" "$PROC" "$SKV" || exit $?
@@ -647,6 +647,13 @@ echo "▶ first reconcile:"
 ( cd "$TARGET" && node orchestrator/process/reconcile.mjs --profile quick --read-only --concise ); RC=$?
 if [ "$RC" -eq 0 ]; then
   echo "✓ init complete. Next: stage 1-plan (workflows/v3-1-plan.md) — PRODUCT_SPEC.md is the constitution; M/L module detail belongs under docs/features/. Class $TRIAGE path per SKILL.md 「Scale Triage」."
+  if ! grep -q '"pr_delivery"' "$TARGET/orchestrator/process/reconcile.config.json" 2>/dev/null; then
+    echo "! PR 交付尚未接线：任务 start/complete 会被拒绝。向用户说明一次授权范围并取得同意后运行："
+    print_command node "$TARGET/orchestrator/process/prctl.mjs" bootstrap --authorize
+  fi
+  if [ -f "$TARGET/BACKLOG.md" ] && ! grep -Eq '^\|.*\| *PR *\|' "$TARGET/BACKLOG.md"; then
+    echo "! BACKLOG.md 任务表缺 PR 列：运行 node orchestrator/process/prctl.mjs add-pr-column 后提交"
+  fi
 else
   echo "✗ reconcile exited $RC on a fresh init — fix before starting stage work." >&2
 fi

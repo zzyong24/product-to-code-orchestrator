@@ -6,11 +6,11 @@
 
 ## 核心动作
 
-1. 核对 BUILD 收据与当前 commit。`reconcile --profile quick --read-only` 只证明控制面检查结果；发布所需项目验证及已启用 lessons 仍需在适当隔离和预算下完整执行，保留真实输出。
+1. 核对 BUILD 收据与当前 commit：每个 ✅ 任务的 PR 列指向已合并的 PR，`prctl.mjs status` 没有遗留的任务 PR。`reconcile --profile quick --read-only` 只证明控制面检查结果；发布所需项目验证及已启用 lessons 仍需在适当隔离和预算下完整执行，保留真实输出。
 2. 以用户身份在非 fixture 数据上走完核心主线：入口、读/写、反馈、settled state、next action、返回/刷新与失败恢复。断点建任务退回 BUILD。
 3. 核对实际存在的模拟退出记录、未实现需求、过期适配器和临时权限；未清项只能有绑定范围和证据的 accepted risk。
 4. 记录联调与发布结论，复杂项目用 `INTEGRATION_REPORT.md` 与 `RELEASE_REVIEW.md`，简单项目可合并并同步清单的产物路径，对齐范围、契约、验证命令、真实主线、可见语言、风险和回滚/停止条件。
-5. 发布前核对已有用户授权；没有授权时先完成可审查的发布准备，再请求确认。`git push` 和 deploy 不由流程默认授权。
+5. 发布前核对已有用户授权；没有授权时先完成可审查的发布准备，再请求确认。PR 交付授权只覆盖任务分支与 PR 合并；直接推送基线分支、打发布 tag 和 deploy 不由流程默认授权。
 
 ## 条件能力
 

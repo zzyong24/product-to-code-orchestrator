@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { makePrProject } from "./test-support/pr-fixture.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TASKCTL = path.join(HERE, "taskctl.mjs");
@@ -25,15 +26,15 @@ function rootWith(status, acceptance, review = "PASS[REV:abc123]") {
 }
 
 test("buildout 开工不要求 review sidecar，但拒绝把待审 formal review 带回快速铺开期", () => {
-  const fast = rootWith("📋", "—", "—");
-  fs.writeFileSync(
-    path.join(fast, "orchestrator", "process", "reconcile.config.json"),
-    `${JSON.stringify({ receipt_policy: "required", delivery_phase: "buildout", research_verify_commands: {} })}\n`,
-  );
-  let result = run(fast, "start", "T-101");
+  const fast = makePrProject();
+  let result = spawnSync(process.execPath, [TASKCTL, "start", "T-101", "--backlog", path.join(fast.root, "BACKLOG.md")], {
+    cwd: fast.root,
+    env: fast.env,
+    encoding: "utf8",
+  });
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(fs.readFileSync(path.join(fast, "BACKLOG.md"), "utf8"), /🔨/);
-  assert.equal(fs.existsSync(path.join(fast, "orchestrator", "review-events.ndjson")), false);
+  assert.match(fs.readFileSync(path.join(fast.root, "BACKLOG.md"), "utf8"), /🔨/);
+  assert.equal(fs.existsSync(path.join(fast.root, "orchestrator", "review-events.ndjson")), false);
 
   const ceremonial = rootWith("📋", "—", "待审");
   fs.writeFileSync(

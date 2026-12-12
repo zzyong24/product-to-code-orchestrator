@@ -235,6 +235,20 @@ export function diagnoseProject(projectRoot = process.cwd()) {
       calls.length ? `本地发现 reconcile 调用：${calls.join(", ")}；远端 required checks 未读取。` : "远端分支保护与 required checks 未读取。",
       "在托管平台核实实际 workflow 执行结果与分支规则；本地文本不能证明门禁不可绕过。");
   }
+  // PR 交付是强制条件：未接线时 taskctl 拒绝开工/完成。这里只做静态提示，不读远端。
+  if (fs.existsSync(path.join(root, PROCESS))) {
+    const reconcile = isFile(path.resolve(root, `${PROCESS}/reconcile.config.json`)) ? json(`${PROCESS}/reconcile.config.json`) : null;
+    if (reconcile && !plain(reconcile.pr_delivery))
+      add("PR_DELIVERY_UNWIRED", "warning", `${PROCESS}/reconcile.config.json`, "未接线 PR 交付（缺 pr_delivery）；taskctl start/complete 会被拒绝。",
+        "向用户说明一次授权范围并取得同意后运行 node orchestrator/process/prctl.mjs bootstrap --authorize。");
+    if (isFile(path.resolve(root, "BACKLOG.md"))) {
+      const backlog = read("BACKLOG.md").split("\n");
+      const headers = backlog.filter((line, i) => /^\s*\|/.test(line) && /^\s*\|[\s:|-]+\|\s*$/.test(backlog[i + 1] ?? "") && line.includes("状态"));
+      if (headers.length && headers.some((line) => !line.split("|").map((cell) => cell.trim().toUpperCase()).includes("PR")))
+        add("BACKLOG_PR_COLUMN_MISSING", "warning", "BACKLOG.md", "任务表缺「PR」列；taskctl 无法记录交付该任务的 PR。",
+          "运行 node orchestrator/process/prctl.mjs add-pr-column，核对后提交。");
+    }
+  }
   const summary = { errors: 0, warnings: 0, unknown: 0 };
   for (const finding of findings) summary[{ error: "errors", warning: "warnings", unknown: "unknown" }[finding.severity]]++;
   return { schema: "orchestrator-project-doctor/v1", root, summary, findings };

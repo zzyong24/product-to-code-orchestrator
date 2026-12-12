@@ -37,6 +37,17 @@ grep -q 'prompts/slice-review.md' workflows/v3-4-build.md && [ -f prompts/slice-
   && grep -q '^## 子命令' SKILL.md \
   && ok "slice review + subcommands wired" || bad "slice review or SKILL subcommands missing (sync rollback?)"
 
+# PR delivery is a hard gate: taskctl must call prctl, the rule must reach BUILD reads and the entry.
+grep -q 'from "./prctl.mjs"' process/taskctl.mjs \
+  && grep -q 'rules/pr-delivery-rules.md' process/context-plan.mjs \
+  && grep -q 'pr-delivery-rules.md' SKILL.md \
+  && grep -q 'taskctl.mjs start' workflows/v3-4-build.md \
+  && grep -q 'test-support/\*' tools/init-project.sh \
+  && [ -f rules/pr-delivery-rules.md ] && [ -f process/prctl.mjs ] && [ -f process/prctl.test.mjs ] \
+  && [ -f process/test-support/fake-gh.mjs ] && [ -f process/test-support/pr-fixture.mjs ] \
+  && ok "PR delivery gate wired (taskctl → prctl, BUILD reads, entry, test-support kept out of projects)" \
+  || bad "PR delivery wiring missing (sync rollback?)"
+
 # Timeout policy reaches the always-loaded core and public test/gate paths.
 grep -q 'timeout-budget-rules.md' rules/global-rules.md \
   && grep -q 'timeout-budget-rules' gates/13-tdd-gate.md \

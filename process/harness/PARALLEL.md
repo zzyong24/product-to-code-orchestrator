@@ -24,7 +24,7 @@
 - 本地写代理共享目录：每个任务一个 worktree。
 - 分支/worktree 都不能覆盖读写依赖或共享资源冲突；冲突任务串行。
 
-worker 不写 BACKLOG、progress、Manifest、Decision、review event、ledger 或其他控制面，只交付一个 task-local 候选 commit，禁止 push。主会话是唯一 lease writer 和 integrator。
+worker 不写 BACKLOG、progress、Manifest、Decision、review event、ledger 或其他控制面，只交付一个 task-local 候选 commit，禁止 push。主会话是唯一 lease writer 和 integrator：用 `prctl.mjs land-candidate` 把候选经 PR 合入基线，波次结束用 `prctl.mjs control-sync` 经控制面 PR 提交状态。
 
 ## 合并
 

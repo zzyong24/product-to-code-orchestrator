@@ -43,6 +43,7 @@ const isProjectOwned = (relative) =>
   /-baseline\.json$/.test(relative);
 const isRuntimeFile = (relative) =>
   !relative.endsWith(".test.mjs") &&
+  !relative.startsWith("test-support/") &&
   !/(?:^|\/)README\.md$/.test(relative) &&
   relative !== "harness/semantics-test.sh";
 

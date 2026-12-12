@@ -6,7 +6,7 @@
 
 这套 skill 要解决的，就是让开发始终围绕你的结果推进。本教程会展示：这句话如何变成具体文件，AI 如何读取这些文件，程序检查什么，以及你怎样判断它是否真的做完。
 
-**对应版本：3.31.0。** 文档中的路径、命令、字段和状态值保留原名，解释使用中文。
+**对应版本：3.32.0。** 文档中的路径、命令、字段和状态值保留原名，解释使用中文。
 
 阅读时区分两类例子：
 
@@ -491,45 +491,59 @@ S 类可以把视觉草图放进产品总纲。实际界面验收需要的旅程
 
 对严格界面验收，`FRONTEND_VALIDATION_REPORT.md` 还包含机读部分，见第七章。普通文字“以上全部通过”不会自动变成合格收据。
 
-## 五、亲手操作一次任务状态：看到文件真的变化
+## 五、亲手操作一次任务：从分支、PR 到合并
 
 回到第三章创建的临时项目。这次只练习一个真实的文档任务，**不是把未实现的待办界面标成完成**。
 
-下面命令会替换练习项目的看板，所以只在新建临时目录执行：
+下面命令会替换练习项目的看板，所以只在新建临时目录执行。先在本地提交练习看板（仓库还没有远端，这只是本地提交）：
 
 ```bash
 cat > TASK_NOTE.md <<'NOTE'
 # 练习说明
 
-本文件用于验证任务状态记录，不代表待办应用已实现。
+本文件用于验证任务交付记录，不代表待办应用已实现。
 NOTE
 
 cat > BACKLOG.md <<'BOARD'
 # 教程练习看板
 
-| ID | 任务 | 状态 | 文档 | 审核 | 验收 | 一句话 |
-|---|---|---|---|---|---|---|
-| T-001 | 创建练习说明 | 📋 | [练习说明](TASK_NOTE.md) | — | — | 验证文档任务的状态记录 |
+| ID | 任务 | 状态 | 文档 | 审核 | 验收 | PR | 一句话 |
+|---|---|---|---|---|---|---|---|
+| T-001 | 创建练习说明 | 📋 | [练习说明](TASK_NOTE.md) | — | — | — | 验证文档任务的交付记录 |
 BOARD
+
+git add -A && git commit -m "chore: practice board"
 ```
 
-### 5.1 开始、阻塞、恢复
+每个任务都经一个 `task/<ID>` 分支和一个 GitHub PR 交付，所以接着接线一次。需要已登录的 GitHub CLI（`gh auth status`）。`bootstrap` 会在你的账号下**新建一个私有仓库**并记录一条授权决定；练习结束后不需要它，可以用 `gh repo delete <owner>/<repo>` 删除。
+
+```bash
+node orchestrator/process/prctl.mjs bootstrap --authorize --name todo-practice
+```
+
+它做了三件事：建私有仓库并把 `main`（含刚才的练习看板）首次发布上去；在 `orchestrator/DECISION_LOG.md` 记录授权（推送 `task/*` 分支、开 PR、CI 全绿且片内 review 通过后合并；直接推 `main`、force push 和部署仍要逐次确认）；在 `reconcile.config.json` 写入 `pr_delivery`。此后 `main` 只经 PR 改变。
+
+### 5.1 开工：分支与草稿 PR
 
 ```bash
 node orchestrator/process/taskctl.mjs start T-001
-node orchestrator/process/taskctl.mjs block T-001 --reason "演示阻塞转换，不涉及外部服务"
-node orchestrator/process/taskctl.mjs resume T-001 --reason "练习说明已就绪，继续验证"
+git branch --show-current     # task/T-001
+node orchestrator/process/prctl.mjs status
 ```
 
-实际状态变化为：
+`start` 从最新的 `main` 切出 `task/T-001`，提交 `🔨`，推送并开一个草稿 PR，再把 `#1` 写进看板的 PR 列。此时 `main` 上的看板仍是 `📋`：进行中的状态在任务分支上，`main` 上以打开的 PR 为准。`start` 会拒绝已经有打开 PR 的任务，PR 也就是这个任务的领取锁。
 
-```text
-📋 → 🔨 → ⏸️ → 🔨
+`block` 与 `resume` 在任务分支上照常可用，每次转换都会提交并推送，PR 上能看到。
+
+### 5.2 写 PR 描述，再完成
+
+PR 描述是交给下一位接手者的上下文。看模板：
+
+```bash
+node orchestrator/process/prctl.mjs body T-001
 ```
 
-每次成功转换既修改看板，又在 `orchestrator/events.ndjson` 追加一条记录。这就是“持久状态”：关闭对话后，变化还在文件里。
-
-### 5.2 先检查真实产物，再完成
+六段必须都写实：目标与验收、改动要点、取舍与决定、验证、片内 review、遗留与下一步。先真正运行检查，再把结果写进「验证」段：
 
 ```bash
 node --input-type=module -e '
@@ -538,25 +552,29 @@ import assert from "node:assert/strict";
 assert.match(fs.readFileSync("TASK_NOTE.md", "utf8"), /练习说明/);
 console.log("练习说明存在且内容正确");
 '
-
+node orchestrator/process/prctl.mjs body T-001 > /tmp/pr-body.md   # 按实际情况补齐六段后
+gh pr edit 1 --body-file /tmp/pr-body.md
 node orchestrator/process/taskctl.mjs complete T-001 \
   --evidence "已运行 Node 断言，TASK_NOTE.md 存在且包含练习说明"
 ```
 
+`complete` 依次核对：PR 属于 T-001、描述六段齐全且没有占位符、最新片内 review 结论是 `review: 通过 · blocker 0`。通过后写 `✅`，推送，等 CI 全绿，squash 合并，回到 `main`。描述没补齐时它会逐段告诉你缺什么；CI 失败时它把任务退回 `🔨` 并保留 PR。练习仓库要先有 CI（`init-project.sh --update --ci github` 生成 workflow，并把占位命令换成真实命令），否则 `complete` 会因为“PR 没有任何 CI 检查”而拒绝合并。
+
 完成后查看：
 
 ```bash
-cat BACKLOG.md
+git log -1 --format=%B        # 标题 T-001: 创建练习说明 (#1)，正文是 PR 描述
+cat BACKLOG.md                # T-001 ✅，PR 列 #1
 cat orchestrator/events.ndjson
 ```
 
-你会看到该任务变成 `✅`，事件依次包含 `start`、`block`、`resume`、`complete`。
+事件依次包含 `start`、`pr_opened`、`complete`（中间有过阻塞和恢复时还会有 `block`、`resume`）。
 
-这个例子还说明一个限制：**非界面任务的证据文字不是自动验证器。** 如果人或 Agent 编造“已经运行”，工具不可能单凭一句话识破；本练习因此先真正运行文件断言。严格界面任务则有额外的报告、命令和提交绑定。
+这个例子还说明一个限制：**非界面任务的证据文字不是自动验证器。** 如果人或 Agent 编造“已经运行”，工具不可能单凭一句话识破；本练习因此先真正运行文件断言，并把结果写进 PR。严格界面任务则有额外的报告、命令和提交绑定。
 
 ### 5.3 为什么不用手改一个勾
 
-`taskctl.mjs` 在修改前会检查允许的转换、必要原因或证据，以及适用的研究/评审/界面条件；写入时使用锁和前后摘要，避免拿旧看板覆盖新状态。
+`taskctl.mjs` 在修改前会检查允许的转换、必要原因或证据、PR 交付条件，以及适用的研究/评审/界面条件；写入时使用锁和前后摘要，避免拿旧看板覆盖新状态。
 
 但它不会自动替你实现功能，也不会因为 T-001 完成就把整个项目改成 SHIP。任务和阶段继续各司其职。
 

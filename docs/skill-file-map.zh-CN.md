@@ -1,6 +1,6 @@
 # 模块与文件地图：这个 skill 的每一层由谁使用
 
-本地图对应 **3.31.0**，配合 [日期待办实操教程](./user-guide.zh-CN.md) 阅读。教程解释一次开发怎样发生；这里用于回答“这个文件负责什么、什么时候才用、应该改哪一处”。
+本地图对应 **3.32.0**，配合 [日期待办实操教程](./user-guide.zh-CN.md) 阅读。教程解释一次开发怎样发生；这里用于回答“这个文件负责什么、什么时候才用、应该改哪一处”。
 
 除明确写出“产品目录”外，下表路径均相对 **skill 源码目录**。文件名与命令保留原名，便于检索。表中的例子是使用场景，不表示这些功能已在示例产品中实现。
 
@@ -102,6 +102,7 @@
 | `observability-rules.md` | 运行失败如何定位和解释 | 保存失败能查出是校验失败还是存储失败 |
 | `timeout-budget-rules.md` | 等待、重试及任务耗时预算 | 挂起测试要有结束条件，不能无限等待 |
 | `parallel-collab-rules.md` | 多 Agent 写入隔离和集成 | 两个任务不能同时改同一入口却互不知情 |
+| `pr-delivery-rules.md` | 每个任务经分支与 PR 交付、PR 描述六段、合并条件与授权边界 | 换了会话也能从 PR 读回目标、取舍、验证与 review |
 | `program-orchestration-rules.md` | 多项目的依赖与共同交付 | 网页项目和独立服务必须联合验收 |
 | `field-lessons.md` | 少量已提炼的通用现场教训 | 查类似故障的机制，避免搬入无关历史细节 |
 | `lang/*.md` | Java、Go、Python、TypeScript、Rust 的工程规范：分层、错误、并发、测试、命名与格式、注释与文档 | 项目有 `pom.xml` 时只加载 `lang/java.md` |
@@ -141,7 +142,8 @@
 | --- | --- | --- |
 | `context-plan.mjs` | 阶段、任务和配置 → 必读路径及原因 | Agent 开工、恢复或切换任务时查询 |
 | `context-compile.mjs` | 看板、任务绑定、步骤、验证与读写边界 → `orchestrator/context/T-xxx.md` | 委派、并行或自治前准备完整交接包 |
-| `taskctl.mjs` | 看板和相关证据 → 开始、阻塞、恢复、完成及任务事件 | 正常任务状态转换入口 |
+| `taskctl.mjs` | 看板和相关证据 → 开始、阻塞、恢复、完成及任务事件；开工开分支与草稿 PR，完成时核对 PR 后合并 | 正常任务状态转换入口 |
+| `prctl.mjs` | 仓库与 PR 状态 → 接线授权、相关 PR 上下文、进行中 PR、描述模板、并行落地与控制面同步 | 任务 PR 交付 |
 | `progress.mjs` | `modules.config.json`、提交与状态 → 模块步骤、领取、依赖、调度和进度 | 项目需要结构化步骤或自治队列时 |
 | `queue.mjs` | `DECISION_LOG.md` → 待确认决定列表或解决状态 | 有真实待用户决定事项时；标记解决不能代替用户决定 |
 | `state-lock.mjs` | 共享状态文件 → 互斥锁与释放 | 状态工具内部防止同时写坏控制文件 |
@@ -372,6 +374,7 @@
 | `output/` | 本地文章、插图、PDF 和排版生成脚本等内容产物 | 不参与技能发现、上下文规划或产品运行；不应当作规则入口 |
 | `process/README.md` | 运行工具索引 | 查工具职责时读取 |
 | `process/*.test.mjs` | 初始化、状态、验证、配置、知识、自治等机制的回归测试 | 不复制到普通产品运行副本 |
+| `process/test-support/` | PR 交付测试用的 gh 替身与夹具（本地 bare 仓库真实合并） | 不复制到普通产品运行副本 |
 | `process/harness/semantics-test.sh` | 自治适配器行为测试 | skill 维护验证 |
 | `examples/selftest-taskflow-lite/control/ID_REGISTRY.md` | 自检使用的编号登记样本 | 维护测试夹具，不是项目真实需求 |
 | `examples/selftest-taskflow-lite/control/TRACEABILITY_MATRIX.md` | 自检使用的追踪关系样本 | 配合自检验证断链能被发现 |

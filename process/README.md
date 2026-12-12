@@ -11,7 +11,8 @@
 | `rule-bundle.mjs` | 安装、固定、校验项目规则与所需材料；与运行时基线分开保护 |
 | `project-doctor.mjs` | 只读诊断规则、宿主钩子、入口引用与本地 CI 的迁移缺口 |
 | `reconcile.mjs` | 检查清单与 Git/文件事实、状态漂移和已启用的校验 |
-| `taskctl.mjs` | 看板状态、任务事件与验收收据的正常写入入口 |
+| `taskctl.mjs` | 看板状态、任务事件与验收收据的正常写入入口；开工/完成时执行 PR 交付 |
+| `prctl.mjs` | PR 交付接线（`bootstrap`）、相关 PR 上下文（`related`）、进行中 PR（`status`）、描述模板与并行落地 |
 | `progress.mjs` | 模块步骤、依赖、领取、完成及并行候选集合 |
 | `delivery-phase.mjs` | 用户决定后由建设单向切换到维护 |
 | `frontend-validation.mjs` | 页面旅程、真实文本、提交、契约与观察路径绑定 |
@@ -34,7 +35,7 @@
 
 用 `tools/init-project.sh` 明确指定 `--triage` 与 `--topology single|multi`，不要手工复制示例配置假装初始化完成。多项目还需要 `--program-id`；跨项目是否必要必须明确，缺少必需配置不代表可以跳过检查。
 
-新项目为 `delivery_phase: buildout` 与 `receipt_policy: required`。收据是证据绑定，不等于必须正式评审。旧 `legacy` 策略可读但不能直接开工/完成；使用迁移工具，显式指定非界面任务，不能批量编造验收。
+新项目为 `delivery_phase: buildout` 与 `receipt_policy: required`。初始化后用 `prctl.mjs bootstrap --authorize` 接线 `pr_delivery`；未接线时 `taskctl` 拒绝开工与完成，规则见 `../rules/pr-delivery-rules.md`。收据是证据绑定，不等于必须正式评审。旧 `legacy` 策略可读但不能直接开工/完成；使用迁移工具，显式指定非界面任务，不能批量编造验收。
 
 按需配置 `modules.config.json` 的真实任务、验证命令、读写范围和依赖。步骤依赖用 `step_depends_on`；中间完成记录提交但看板仍为 `🔨`，最终步骤才结束任务。`done_signals` 必须指向应用实际使用的代码和数据路径；自治模式不凭文件存在自动完成步骤。
 
