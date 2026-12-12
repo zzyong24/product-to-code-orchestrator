@@ -30,6 +30,7 @@ test('普通 S BUILD 仍只加载原来的 core+build，不因新增方法常驻
   const run=spawnSync(process.execPath,[path.join(root,'process/context-plan.mjs'),'--root',dir,'--json'],{encoding:'utf8'});
   assert.equal(run.status,0,run.stderr);const result=JSON.parse(run.stdout);
   assert.deepEqual(result.packs.map(p=>p.id),['core','build']);
-  assert.equal(result.required_reads.length,5);
+  assert.equal(result.required_reads.length,6);
+  assert.ok(result.required_reads.includes('rules/pr-delivery-rules.md'),'PR 交付是每个任务的强制条件，随 BUILD 读取');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

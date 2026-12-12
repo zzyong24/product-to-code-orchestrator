@@ -228,6 +228,7 @@ test("core/contract/build read-set 是无条件 prose 依赖闭包，product-int
     "gates/_GATE_EVIDENCE.md",
     "workflows/v3-4-build.md",
     "gates/13-tdd-gate.md",
+    "rules/pr-delivery-rules.md",
   ]);
   assert.equal(build.required_reads.includes("rules/product-integrity-rules.md"), false);
 });
@@ -853,4 +854,10 @@ test("语言规则是精炼硬规矩：每份 60–120 行", () => {
     const lines = raw.trimEnd().split("\n").length;
     assert.ok(lines >= 60 && lines <= 120, `rules/lang/${id}.md has ${lines} lines`);
   }
+});
+
+test("pr_context 只给出读取 PR 上下文的命令，未接线时给出接线命令", () => {
+  const unwired = json(plan(fixture()));
+  assert.equal(unwired.pr_context.policy, "unwired");
+  assert.match(unwired.pr_context.setup_command, /prctl\.mjs bootstrap --authorize/);
 });

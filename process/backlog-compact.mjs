@@ -123,8 +123,10 @@ const detailBlocks = [];
 
 if (SQUEEZE) {
   let pausedTable = false;
+  let header = null; // 最近任务表头；按列名定位「文档」「一句话」，不依赖列数
   outLines = outLines.map((line) => {
     if (/^##\s+/.test(line)) pausedTable = line.includes("⏸️");
+    if (!pausedTable && /^\|\s*ID\s*\|/.test(line)) header = line.split("|").slice(1, -1).map((cell) => cell.trim());
     if (pausedTable && /^\|\s*ID\s*\|/.test(line)) return "|ID|状态|审核|验收|文档|";
     if (pausedTable && /^\|(?:\s*:?-+:?\s*\|)+\s*$/.test(line)) return "|---|---|---|---|---|";
     if (!/^\|\s*T-/.test(line)) return line;
@@ -143,12 +145,16 @@ if (SQUEEZE) {
       return `|${id}|${status.startsWith("⏸️") ? "⏸️" : status}|—|—|${detailLink}|`;
     }
 
-    if (cells.length !== 7 || (line.length <= 300 && (cells[6] ?? "").length <= 150)) return line;
+    const docAt = header?.indexOf("文档") ?? -1;
+    const noteAt = header?.findIndex((cell) => cell.includes("一句话")) ?? -1;
+    const taskAt = header?.indexOf("任务") ?? -1;
+    if (docAt < 0 || noteAt < 0 || cells.length !== header.length) return line;
+    if (line.length <= 300 && (cells[noteAt] ?? "").length <= 150) return line;
     if (!detailText.includes(`<a id="${anchor}"></a>`)) {
-      detailBlocks.push(`\n<a id="${anchor}"></a>\n### ${id} · ${cells[1]}\n\n- 原文档：${cells[5]}\n- 任务详情：${cells[6]}\n`);
+      detailBlocks.push(`\n<a id="${anchor}"></a>\n### ${id} · ${taskAt >= 0 ? cells[taskAt] : id}\n\n- 原文档：${cells[docAt]}\n- 任务详情：${cells[noteAt]}\n`);
     }
-    cells[5] = cells[5] === "—" ? detailLink : `${cells[5]} ${detailLink}`;
-    cells[6] = "见详情。";
+    cells[docAt] = cells[docAt] === "—" ? detailLink : `${cells[docAt]} ${detailLink}`;
+    cells[noteAt] = "见详情。";
     squeezed++;
     return `| ${cells.join(" | ")} |`;
   });

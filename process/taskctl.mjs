@@ -12,6 +12,18 @@
 //   node orchestrator/process/taskctl.mjs complete <task-id> --evidence "<普通证据或 UI report path>"
 //   node orchestrator/process/taskctl.mjs block    <task-id> --reason "<原因>"
 //
+// PR 交付（强制）：start / resume / complete 要求 reconcile.config.json 已有 pr_delivery
+// （prctl.mjs bootstrap --authorize 接线）且看板任务表有「PR」列。
+//   start    在最新基线上切 task/<T-id>-<slug>，提交 🔨，推送并开草稿 PR，把 #N 写入 PR 列。
+//            在任务分支上重跑（🔨 且 PR 列为空）只补推送与开 PR。
+//            --lease <vertical:step>：并行整合在基线上只改看板，须有指向 task/<T-id> 的隔离租约。
+//   resume   只在任务分支上执行，提交并推送。
+//   complete 在任务分支上：推送、合入基线、核对 PR 描述必填段与片内 review 结论 → 写 ✅ 与 PR 列 →
+//            提交推送 → 等 CI 全绿 → squash 合并 → 回到基线并快进。检查失败则提交 ✅→🔨 回退并报原因。
+//            在任务分支上重跑（已 ✅）只继续等待与合并。
+//            在基线上带 --pr N：并行整合的状态写入，只接受已合并、标题属于该任务的 PR。
+//   block    在任务分支上时顺带提交并推送（失败只告警）。
+//
 // 转换规则(fail-closed,拒绝即 exit 1):
 //   start    📋→🔨   审核值走 allowlist；strict 项目还校验 PASS review receipt + SPEC hash。
 //   resume   ⏸️→🔨  拒绝:--reason 缺失、审核 receipt 失效或 Research Gate 尚未关闭。
@@ -41,6 +53,25 @@ import {
   validateFrontendReport,
 } from "./frontend-validation.mjs";
 import { auditResearchGates } from "./research-gate.mjs";
+import {
+  PrError,
+  commitAndPush,
+  createDraftPr,
+  currentBranch,
+  git,
+  headSha,
+  isTaskBranch,
+  mergeTaskPr,
+  openTaskPrs,
+  preflight,
+  prepareStartBranch,
+  readPrConfig,
+  renderPrBody,
+  trackedChanges,
+  verifyMergedTaskPr,
+  verifyParallelLease,
+  verifyTaskPr,
+} from "./prctl.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", ".."); // orchestrator/process/ → 项目根
@@ -77,6 +108,11 @@ if (!taskId || taskId.startsWith("--")) die(`缺 <task-id>(第二个位置参数
 const evidence = flag("--evidence");
 const reason = flag("--reason");
 const expectSha = flag("--expect-sha");
+const prArg = flag("--pr");
+const leaseKey = flag("--lease");
+if (prArg !== undefined && !/^\d+$/.test(prArg)) die(`--pr 只接受 PR 编号，收到「${prArg}」`);
+if (leaseKey !== undefined && action !== "start") die(`--lease 只用于 start（并行整合的看板写入）`);
+if (prArg !== undefined && action !== "complete") die(`--pr 只用于 complete`);
 
 // fail-closed:证据/原因先验,不动文件
 if (action === "complete" && (!evidence || !evidence.trim()))
@@ -94,6 +130,49 @@ if (!existsSync(unresolvedBacklog)) die(`找不到 ${unresolvedBacklog} —— �
 const BACKLOG = realpathSync(unresolvedBacklog);
 const PROJ_ROOT = realpathSync(explicitBacklog ? path.dirname(BACKLOG) : REPO);
 const EVENTS = path.join(PROJ_ROOT, "orchestrator", "events.ndjson");
+
+// ── PR 交付：需要改动工作区的前置动作必须在读取看板快照之前完成 ──────────────
+const relToRoot = (file) => path.relative(PROJ_ROOT, file).split(path.sep).join("/");
+const controlFiles = [relToRoot(BACKLOG), relToRoot(EVENTS)];
+let prConfig = null;
+let prConfigError = null;
+try {
+  prConfig = readPrConfig(PROJ_ROOT);
+} catch (error) {
+  prConfigError = error;
+}
+let branchNow = null;
+if (prConfig) {
+  try {
+    branchNow = currentBranch(PROJ_ROOT);
+  } catch (error) {
+    die(error.message);
+  }
+}
+const onBase = Boolean(prConfig) && branchNow === prConfig.base_branch;
+const onOwnBranch = Boolean(prConfig) && isTaskBranch(branchNow ?? "", taskId);
+let prPreflight = null;
+let prTask = null; // verifyTaskPr 结果（complete，任务分支）
+const runPr = (fn) => {
+  try {
+    return fn();
+  } catch (error) {
+    die(error instanceof PrError ? error.message : `PR 交付失败: ${error.message}`);
+  }
+};
+if (prConfig && action !== "block") {
+  prPreflight = runPr(() => preflight(PROJ_ROOT));
+  if (action === "start" && !leaseKey && onBase && trackedChanges(PROJ_ROOT).length === 0) {
+    // 先把基线快进到远端最新，再读看板快照；分叉或领先由 prepareStartBranch 拒绝。
+    runPr(() => {
+      git(PROJ_ROOT, ["fetch", "--quiet", prConfig.remote, prConfig.base_branch]);
+      git(PROJ_ROOT, ["merge", "--ff-only", "--quiet", `${prConfig.remote}/${prConfig.base_branch}`], { allowFail: true });
+    });
+  }
+  if (action === "complete" && onOwnBranch) {
+    prTask = runPr(() => verifyTaskPr(PROJ_ROOT, prConfig, { taskId, prArg }));
+  }
+}
 
 const src = readFileSync(BACKLOG, "utf8");
 const sha256 = (s) => createHash("sha256").update(s, "utf8").digest("hex");
@@ -150,6 +229,9 @@ for (let i = 0; i < lines.length; i++) {
       review: row.cells.findIndex((c) => c.includes("审核")),
       acceptance: row.cells.findIndex((c) => c.includes("验收")),
       document: row.cells.findIndex((c) => c.includes("文档")),
+      pr: row.cells.findIndex((c) => c.toUpperCase() === "PR"),
+      title: row.cells.findIndex((c) => c === "任务"),
+      summary: row.cells.findIndex((c) => c.includes("一句话")),
     };
     continue;
   }
@@ -175,6 +257,19 @@ else {
 }
 const fromRaw = emojiIn(row.cells[sCol]);
 const from = canon(fromRaw);
+const taskTitle = taskColumns?.title >= 0 ? row.cells[taskColumns.title] : taskId;
+const prCell = taskColumns?.pr >= 0 ? row.cells[taskColumns.pr] : "";
+const prCellEmpty = !prCell || /^[—-]$/.test(prCell);
+
+// 中断恢复：开工提交已在任务分支上但 PR 未开出；或 ✅ 已提交但尚未合并。
+if (prConfig && action === "start" && !leaseKey && from === "🔨" && onOwnBranch && prCellEmpty) {
+  publishStartPr();
+  process.exit(0);
+}
+if (prConfig && action === "complete" && from === "✅" && onOwnBranch) {
+  finishMerge(prTask);
+  process.exit(0);
+}
 
 // ── 转换规则(fail-closed)────────────────────────────────────────────────────
 let config;
@@ -285,9 +380,56 @@ if (action === "start" || action === "resume") {
   to = "⏸️";
 }
 
+// ── PR 交付门（强制）：放在既有校验之后，失败不改任何文件 ──────────────────────
+let prEventExtra = {};
+let prCellValue = null;
+let startBranchNeeded = false;
+if (action !== "block") {
+  if (prConfigError) die(prConfigError.message);
+  if (!prConfig) {
+    die(
+      "项目未接线 PR 交付（reconcile.config.json 缺 pr_delivery）；每个任务必须经 PR 交付。" +
+        "先运行 node orchestrator/process/prctl.mjs bootstrap --authorize",
+    );
+  }
+  if (!taskColumns || taskColumns.pr < 0) {
+    die(`任务表缺「PR」列；运行 node orchestrator/process/prctl.mjs add-pr-column 并提交后重试`);
+  }
+  if (action === "start" && leaseKey) {
+    if (!onBase) die(`--lease 只在 ${prConfig.base_branch} 上由整合会话使用`);
+    runPr(() => verifyParallelLease(PROJ_ROOT, taskId, leaseKey));
+    prEventExtra = { lease: leaseKey, mode: "control-only" };
+  } else if (action === "start") {
+    startBranchNeeded = true;
+  } else if (action === "resume") {
+    if (!onOwnBranch) die(`resume 必须在任务分支 task/${taskId}-* 上执行；当前在 ${branchNow || "(detached)"}`);
+    if (!runPr(() => openTaskPrs(PROJ_ROOT, taskId)).length) die(`任务 ${taskId} 没有进行中的 PR；用 start 在任务分支上补开`);
+    prEventExtra = { branch: branchNow };
+  } else if (action === "complete" && onOwnBranch) {
+    prEventExtra = {
+      pr: prTask.pr.number,
+      pr_url: prTask.pr.url,
+      branch: prTask.branch,
+      head_sha: prTask.head,
+      review: `${prTask.review.verdict} · blocker ${prTask.review.blockers} · ${prTask.review.source}`,
+    };
+    prCellValue = `#${prTask.pr.number}`;
+  } else if (action === "complete" && onBase && prArg) {
+    const merged = runPr(() => verifyMergedTaskPr(PROJ_ROOT, taskId, prArg));
+    prEventExtra = { pr: merged.number, pr_url: merged.url, mode: "control-only", merge_sha: merged.mergeCommit?.oid };
+    prCellValue = `#${merged.number}`;
+  } else if (action === "complete") {
+    die(
+      `complete 必须在任务分支 task/${taskId}-* 上执行；并行整合在 ${prConfig.base_branch} 上带 --pr <已合并的任务 PR>。` +
+        `当前在 ${branchNow || "(detached)"}`,
+    );
+  }
+}
+
 // ── 只改状态 cell 里的 emoji,行内其余一个字不动 ────────────────────────────
 const segIdx = row.idx[sCol];
 row.segs[segIdx] = row.segs[segIdx].replace(fromRaw, to);
+if (prCellValue) row.segs[row.idx[taskColumns.pr]] = padLike(row.segs[row.idx[taskColumns.pr]], prCellValue);
 if (frontendEvidence) {
   const acceptanceSegment = row.idx[taskColumns.acceptance];
   const original = row.segs[acceptanceSegment];
@@ -314,6 +456,11 @@ const shaAfter = sha256(out);
 // Validation (including a potentially slow real-browser command) happens
 // without monopolizing the project state. The lock is acquired only for the
 // commit window, then the source snapshot is compared again under the lock.
+if (startBranchNeeded) {
+  const started = runPr(() => prepareStartBranch(PROJ_ROOT, prConfig, taskId, taskTitle));
+  prEventExtra = { branch: started.branch, base_sha: started.baseSha };
+}
+
 let releaseStateLock;
 try {
   releaseStateLock = acquireStateLock(PROJ_ROOT, {
@@ -349,6 +496,7 @@ if (frontendEvidence) {
     ev.verification_output_bytes = frontendExecution.outputBytes;
   }
 }
+Object.assign(ev, prEventExtra);
 ev.sha_before = shaBefore.slice(0, 12);
 ev.sha_after = shaAfter.slice(0, 12);
 mkdirSync(path.dirname(EVENTS), { recursive: true });
@@ -370,3 +518,145 @@ try {
 releaseStateLock();
 
 console.log(`✓ ${taskId} ${from}→${to}(event 已记)`);
+
+// ── PR 交付的后续动作 ───────────────────────────────────────────────────────
+if (prConfig && action === "start" && !leaseKey) {
+  publishStartPr();
+} else if (prConfig && action === "resume") {
+  runPr(() => commitAndPush(PROJ_ROOT, prConfig, `chore(${taskId}): resume`, controlFiles));
+} else if (prConfig && action === "block" && onOwnBranch) {
+  try {
+    commitAndPush(PROJ_ROOT, prConfig, `chore(${taskId}): block`, controlFiles);
+  } catch (error) {
+    console.error(`! 搁置已写入看板，但提交/推送失败（请手动提交）: ${error.message}`);
+  }
+} else if (prConfig && action === "complete" && onOwnBranch) {
+  finishMerge(prTask, evidenceFiles());
+} else if (prEventExtra.mode === "control-only") {
+  console.log(`· 并行整合写入只改了本地看板；本波结束后运行 node orchestrator/process/prctl.mjs control-sync 经 PR 提交控制面`);
+}
+
+function padLike(original, value) {
+  const left = original.match(/^\s*/)?.[0] ?? " ";
+  const right = original.match(/\s*$/)?.[0] ?? " ";
+  return `${left || " "}${value}${right || " "}`;
+}
+
+// 在锁内重写本任务行并追加事件；用于开 PR 后写入 PR 列、合并受阻后退回 🔨。
+function rewriteTaskRow(mutate, event) {
+  let release;
+  try {
+    release = acquireStateLock(PROJ_ROOT, { operation: `taskctl:${event.action}:${taskId}` });
+  } catch (error) {
+    die(error.message);
+  }
+  try {
+    const text = readFileSync(BACKLOG, "utf8");
+    const all = text.split("\n");
+    const index = all.findIndex((line) => {
+      if (!isRow(line) || isSep(line)) return false;
+      const parsed = parseRow(line);
+      return taskColumns?.id >= 0 ? parsed.cells[taskColumns.id] === taskId : parsed.cells.includes(taskId);
+    });
+    if (index < 0) {
+      release();
+      die(`任务 ${taskId} 在看板中找不到，无法写入 ${event.action}`);
+    }
+    const parsed = parseRow(all[index]);
+    mutate(parsed);
+    all[index] = parsed.segs.join("|");
+    const next = all.join("\n");
+    const before = existsSync(EVENTS) ? readFileSync(EVENTS, "utf8") : "";
+    const record = {
+      ts: new Date().toISOString(),
+      actor: "taskctl",
+      task: taskId,
+      ...event,
+      sha_before: sha256(text).slice(0, 12),
+      sha_after: sha256(next).slice(0, 12),
+    };
+    mkdirSync(path.dirname(EVENTS), { recursive: true });
+    atomicWrite(BACKLOG, next);
+    atomicWrite(EVENTS, `${before}${JSON.stringify(record)}\n`);
+  } finally {
+    release();
+  }
+}
+
+function publishStartPr() {
+  const branch = runPr(() => currentBranch(PROJ_ROOT));
+  runPr(() => commitAndPush(PROJ_ROOT, prConfig, `chore(${taskId}): start`, controlFiles));
+  let pr = runPr(() => openTaskPrs(PROJ_ROOT, taskId))[0];
+  if (!pr) {
+    const facts = {
+      taskId,
+      title: taskTitle,
+      summary: taskColumns?.summary >= 0 ? row.cells[taskColumns.summary] : "",
+      doc: taskColumns?.document >= 0 ? row.cells[taskColumns.document] : "",
+    };
+    pr = runPr(() => createDraftPr(PROJ_ROOT, prConfig, { taskId, title: taskTitle, body: renderPrBody(facts), branch }));
+  }
+  if (taskColumns?.pr >= 0) {
+    rewriteTaskRow(
+      (parsed) => {
+        const at = parsed.idx[taskColumns.pr];
+        parsed.segs[at] = padLike(parsed.segs[at], `#${pr.number}`);
+      },
+      { action: "pr_opened", pr: pr.number, pr_url: pr.url, branch },
+    );
+    runPr(() => commitAndPush(PROJ_ROOT, prConfig, `chore(${taskId}): link PR #${pr.number}`, controlFiles));
+  }
+  console.log(`✓ ${taskId} 草稿 PR #${pr.number}: ${pr.url}`);
+  console.log(`  在 ${branch} 上实现并推送；PR 描述按 prctl.mjs body 的必填段补齐（gh pr edit ${pr.number} --body-file <md>）`);
+}
+
+// 完成证据随 ✅ 一起提交：UI 报告与其可见文案 artifact，或指向仓库内文件的 --evidence。
+function evidenceFiles() {
+  const inside = (candidate) => {
+    if (!candidate) return null;
+    const file = path.resolve(PROJ_ROOT, candidate);
+    const relative = path.relative(PROJ_ROOT, file);
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || !existsSync(file)) return null;
+    return relative.split(path.sep).join("/");
+  };
+  const files = [];
+  if (frontendEvidence) {
+    files.push(inside(frontendEvidence.reportFile), inside(frontendEvidence.report?.visible_copy?.artifact_path));
+  } else if (evidence && !/\s/.test(evidence.trim())) {
+    files.push(inside(evidence.trim()));
+  }
+  return files.filter(Boolean);
+}
+
+function finishMerge(ctx, extraFiles = []) {
+  const head = runPr(() => commitAndPush(PROJ_ROOT, prConfig, `chore(${taskId}): complete`, [...controlFiles, ...extraFiles]));
+  const result = runPr(() =>
+    mergeTaskPr(PROJ_ROOT, prConfig, {
+      pr: ctx.pr,
+      head,
+      subject: `${taskId}: ${taskTitle}`,
+      log: (line) => console.error(line),
+    }),
+  );
+  if (result.merged) {
+    console.log(`✓ ${taskId} 经 PR #${ctx.pr.number} squash 合并 → ${String(result.mergeSha).slice(0, 12)}（${result.checks}）；已回到 ${prConfig.base_branch}`);
+    return;
+  }
+  rewriteTaskRow(
+    (parsed) => {
+      const statusAt = parsed.idx.find((i) => parsed.segs[i].includes("✅"));
+      if (statusAt !== undefined) parsed.segs[statusAt] = parsed.segs[statusAt].replace("✅", "🔨");
+      if (taskColumns?.acceptance >= 0) {
+        const at = parsed.idx[taskColumns.acceptance];
+        if (/^\s*PASS:[a-f0-9]{12,64}\s*$/i.test(parsed.segs[at])) parsed.segs[at] = padLike(parsed.segs[at], "待验");
+      }
+    },
+    { action: "merge_blocked", pr: ctx.pr.number, reason: result.reason },
+  );
+  try {
+    commitAndPush(PROJ_ROOT, prConfig, `chore(${taskId}): reopen after blocked merge`, controlFiles);
+  } catch (error) {
+    console.error(`! 退回 🔨 已写入看板，但提交/推送失败: ${error.message}`);
+  }
+  die(`PR #${ctx.pr.number} 未合并：${result.reason}\n  已把 ${taskId} 退回 🔨；修复后在任务分支上重新 complete`);
+}

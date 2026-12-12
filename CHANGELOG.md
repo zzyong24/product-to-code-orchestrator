@@ -2,6 +2,16 @@
 
 本框架的成长记录。定位:**个人快速起项目的可成长、可进化脚手架**(不是社区框架——横向对比结论见知识库《AI 开发流程框架横向对比》,2026-07-02)。版本升级时同步改 `VERSION`;`tools/selfcheck.sh` 校验两者一致,作为同步回滚的绊线之一。
 
+## 3.32.0 — 2026-12-11（PR 强制交付与上下文传递）
+
+- 每个看板任务经一个 `task/<T-id>` 分支和一个 GitHub PR 交付，作为强制条件：`taskctl start` 从最新基线切分支、提交 🔨、推送并开草稿 PR，把 `#N` 写入看板新增的「PR」列；`taskctl complete` 推送并合入基线最新，核对 PR 归属、描述六段（目标与验收、改动要点、取舍与决定、验证、片内 review、遗留与下一步）与最新片内 review 结论，写 ✅ 后等 CI 全绿再 squash 合并（标题 `T: 任务 (#N)`，正文为 PR 描述）并回到基线。未接线的项目不能开工或完成任务。
+- CI 失败、超时或 PR 没有任何检查时提交 ✅→🔨 回退并记 `merge_blocked` 事件；`start`/`complete` 中途失败可在任务分支上重跑，只补做未完成的推送、开 PR 或合并。基线上的进行中状态以打开的任务 PR 为准，`start` 拒绝已有打开 PR 的任务。UI 报告等未跟踪证据文件随 ✅ 一起提交。
+- 新增 `process/prctl.mjs`：`bootstrap --authorize` 一次性接线（无远端时用 `gh` 建私有仓库并首次发布；已有远端但无推送权限时停下；记录 `Type: authorization` 的 DEC，授权推送 `task/*`、`chore/*` 并合并 PR，直推基线、force push 与部署仍逐次确认）；`related` 读取本任务、依赖任务与最近合并 PR 的描述和评论；`status`、`body`、`check-body`、`add-pr-column`；并行整合用 `land-candidate` 逐个经 PR 落地候选、`control-sync` 经控制面 PR 提交状态，`taskctl start --lease` / `complete --pr` 只改本地看板且分别核对租约与已合并 PR。
+- 新增 `rules/pr-delivery-rules.md` 并进入 BUILD 读取集；`context-plan.mjs` 输出 `pr_context`（读取命令或接线命令）；`project-doctor` 提示未接线与缺 PR 列；`init-project.sh` 结束时给出接线命令。`SKILL.md`、BUILD/SHIP 流程、片内 review、并行规则、状态机、自治工作者说明、`AGENTS_TEMPLATE.md`、README 与教程同步为 PR 流程。
+- `events.ndjson` 以 git 内置 union 合并，避免并行任务分支的追加冲突；任务分支合并后保留，UI 收据与自治步骤记录引用分支上的提交。
+- `backlog-compact --squeeze` 改为按表头定位「文档」「一句话」列，支持新增 PR 列后的看板，并修正旧版按固定下标把「验收」当成文档列的问题。
+- 测试：新增 `prctl.test.mjs`（11 项，用 `process/test-support/` 的 gh 替身和本地 bare 仓库真实执行 squash 合并）；UI 收据、看板多表与 buildout 开工测试改为在已接线 PR 交付的夹具上运行。`test-support/` 不复制到产品项目。
+
 ## 3.31.0 — 2026-12-09（子命令、片内 review 与可读性规范）
 
 - S 级任务包与语言规则包：按项目实际语言注入 `rules/lang/*.md`；`--local-exclude` 让控制面只写入 `.git/info/exclude`，已有业务仓或面试 Starter Repo 的 `git status` 只剩业务改动。

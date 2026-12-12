@@ -27,7 +27,7 @@ BUILD 每片在 GREEN 和行为不变整理之后执行，也可用 `review` 子
 
 每条一行：`[blocker|nit] 文件:行 — 问题 — 建议`，最多 5 条，按严重度排序。没有发现时写"无发现"，并列出已核对的清单项。
 
-最后一行是结论，写入本片 commit 信息或 evidence：
+最后一行是结论。整段输出写成任务 PR 的评论（`gh pr comment <N> --body-file <md>`），或写入 PR 描述的「片内 review」段；结论行同时写入本片 commit 信息。`taskctl complete` 以 PR 上最新一条结论为准，只有 `通过 · blocker 0` 才合并：
 
 ```
 review: <通过|需修复> · blocker <N> · nit <M> · <独立|自查>

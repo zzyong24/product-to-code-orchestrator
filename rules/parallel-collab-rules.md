@@ -38,13 +38,13 @@
 
 主 agent 使用宿主原生的 sub-agent 并行能力派发；脚手架不硬编码某个供应商的启动命令。宿主没有并行 API 或不能证明独立 workspace 时自动串行。
 
-每个写代理只做一个 task/step，基于同一 `base_sha`，只改自己的 `write_set`，运行聚焦验证并交付一个未 push 的候选 commit。只读代理只是辅助证据源，不领取或完成 autonomous progress step。受阻两次即停并回报，不在原地改措辞重试。
+每个写代理只做一个 task/step，基于同一 `base_sha`，只改自己的 `write_set`，运行聚焦验证并交付一个未 push 的候选 commit。租约分支命名为 `task/<T-id>-<slug>`，候选由主会话经 PR 落地（见 [PR 交付](pr-delivery-rules.md)）。只读代理只是辅助证据源，不领取或完成 autonomous progress step。受阻两次即停并回报，不在原地改措辞重试。
 
 ## 4. 主会话串行合并
 
 barrier 后、第一次合并前，主 agent 对同一 base 的全部候选运行 `parallel-isolation.mjs validate-candidate`：候选必须来自 lease 指定分支、只有一个非 merge commit、diff 完全落在当前步骤 `write_set`，且不得触碰控制面。验证期间 integration HEAD 离开 `base_sha` 则整波失效。
 
-同一波次的 `base_sha` 必须一致且 `merge_index` 不得重复。候选按该顺序串行落地，不按完成先后抢跑；每合一个都重新运行该任务 verify 与 reconcile，再由 `progress done` 复核 integration HEAD 的直接 diff 仍在当前步骤边界内。红灯只退回该候选，不能污染 canonical 分支。
+同一波次的 `base_sha` 必须一致且 `merge_index` 不得重复。候选按该顺序串行落地，不按完成先后抢跑：`prctl.mjs land-candidate` 推送候选分支、开 PR、等 CI 后 squash 合并并快进基线。每合一个都重新运行该任务 verify 与 reconcile，再由 `progress done` 复核 integration HEAD 的直接 diff 仍在当前步骤边界内。红灯只退回该候选，不能污染 canonical 分支。主会话的看板写入用 `taskctl start --lease` 与 `taskctl complete --pr`，本波结束后 `prctl.mjs control-sync` 把控制面改动作为一个控制面 PR 合入。
 
 ## 速查
 
@@ -52,4 +52,4 @@ barrier 后、第一次合并前，主 agent 对同一 base 的全部候选运�
 2. 准备真实 workspace，`parallel-isolation.mjs select` 证明隔离。
 3. 主 agent 写完整 lease，编译 Task Packet，再用宿主能力并行派发。
 4. `validate-candidate` 拒收越界、错分支、多 commit、旧基线和控制面改动。
-5. 主 agent 按固定顺序逐个合并、逐个复验、最后统一推进状态。
+5. 主 agent 按固定顺序逐个经 PR 落地（`land-candidate`）、逐个复验，最后统一推进状态并 `control-sync`。

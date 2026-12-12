@@ -6,6 +6,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { sh, wireExistingRepo } from "./test-support/pr-fixture.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REVIEWCTL = path.join(HERE, "reviewctl.mjs");
@@ -1196,19 +1197,27 @@ test("taskctl 的列映射绑定目标所属表，不会被后一个不同表头
       "|---|---|---|---|---|",
       "| T-FIRST | 📋 | 待审 | — | [A](A.md) |",
       "",
-      "| 任务 | 审核 | ID | 验收 | 文档 | 状态 |",
-      "|---|---|---|---|---|---|",
-      "| target | — | T-TARGET | — | [B](B.md) | 📋 |",
+      "| 任务 | 审核 | ID | 验收 | 文档 | 状态 | PR |",
+      "|---|---|---|---|---|---|---|",
+      "| target | — | T-TARGET | — | [B](B.md) | 📋 | — |",
       "",
     ].join("\n"),
   );
   fs.writeFileSync(path.join(root, "A.md"), "# A\n");
   fs.writeFileSync(path.join(root, "B.md"), "# B\n");
-  const r = run(TASKCTL, ["start", "T-TARGET", "--backlog", "BACKLOG.md"], root);
+  sh(root, ["init", "--quiet", "-b", "main"]);
+  sh(root, ["add", "-A"]);
+  sh(root, ["commit", "--quiet", "-m", "fixture"]);
+  const env = wireExistingRepo(root, { taskId: "T-TARGET", openPr: false });
+  const r = spawnSync(process.execPath, [TASKCTL, "start", "T-TARGET", "--backlog", "BACKLOG.md"], {
+    cwd: root,
+    env,
+    encoding: "utf8",
+  });
   assert.equal(r.status, 0, r.stderr || r.stdout);
   const backlog = fs.readFileSync(path.join(root, "BACKLOG.md"), "utf8");
   assert.match(backlog, /T-FIRST \| 📋 \| 待审 \| —/);
-  assert.match(backlog, /T-TARGET \| — \| \[B\]\(B\.md\) \| 🔨/);
+  assert.match(backlog, /T-TARGET \| — \| \[B\]\(B\.md\) \| 🔨 \| #1 \|/);
 });
 
 test("backlog hook 对 strict Edit 使用 review allowlist（未知值不能漏过）", () => {

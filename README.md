@@ -25,7 +25,8 @@
 - **按需读取**：根据阶段、任务和配置返回需要阅读的资料路径，避免每次注入整套规则。
 - **语言规范按需**：按项目里的 `pom.xml`/`build.gradle`/`*.java`、`go.mod`、`package.json`/`tsconfig.json`、`pyproject.toml`/`requirements.txt`/`*.py`、`Cargo.toml` 自动注入 `rules/lang/` 下对应规范，未检测到的语言不加载。
 - **单步子命令**：`plan`、`build T-001`、`review T-001` 等只执行一步并停下，便于逐步检查；不带子命令时按“继续”推进。
-- **每片可审**：实现与测试通过后做片内 review（独立上下文优先）和行为不变的重构，提交历史分开显示 `feat` 与 `refactor`；注释写给人和代理，README 维护代码地图。
+- **PR 强制交付**：每个看板任务经一个 `task/<T-id>` 分支和一个 GitHub PR 交付。PR 描述固定六段（目标与验收、改动要点、取舍、验证、片内 review、遗留），是跨会话、跨代理传递上下文的载体；开工先读相关 PR。`taskctl complete` 由程序核对描述、review 结论和 CI 全绿后 squash 合并，未接线的项目不能开工或完成任务。
+- **每片可审**：实现与测试通过后做片内 review（独立上下文优先）和行为不变的重构，PR 的提交列表分开显示 `feat` 与 `refactor`；注释写给人和代理，README 维护代码地图。
 - **轻量起步**：新项目以 `buildout` 推进实现和验收；稳定后由用户决定进入 `maintenance`，再启用适用的正式审核。
 - **规则随项目固定**：运行时和带内容哈希的规则包一起进入产品目录，搬迁后仍能定位材料。
 - **检查与执行分开**：快速只读审计检查状态、收据和漂移；完整检查执行项目配置的验证命令，并报告预算、耗时与失败。
@@ -47,7 +48,7 @@
 
 ## 安装
 
-需要 Git、Bash 和 Node.js。当前验证环境为 macOS、Node.js 26；普通初始化不需要安装 npm 依赖。独立的 `process/harness/` 串行运行器还需要 Claude CLI；宿主是否支持 hook 或并行执行，以实际宿主为准。
+需要 Git、Bash、Node.js 和已登录的 [GitHub CLI](https://cli.github.com/)（`gh auth status`；PR 交付用它建仓库、开 PR、读检查和合并）。当前验证环境为 macOS、Node.js 26；普通初始化不需要安装 npm 依赖。独立的 `process/harness/` 串行运行器还需要 Claude CLI；宿主是否支持 hook 或并行执行，以实际宿主为准。
 
 Codex 示例：
 
@@ -79,17 +80,17 @@ git clone https://github.com/zzyong24/product-to-code-orchestrator.git \
 
 | 子命令 | 做什么 | 产物 |
 |---|---|---|
-| `init` | 初始化或更新脚手架，跑通现有构建和测试作为基线 | 基线命令与结果 |
+| `init` | 初始化或更新脚手架，说明一次授权后接线 GitHub 仓库与 PR 交付，跑通现有构建和测试作为基线 | 基线命令与结果、授权 DEC |
 | `plan` | 先列 5–7 个按影响排序的待澄清问题及默认假设，回答后写产品总纲与看板 | 问题清单、`PRODUCT_SPEC.md`、`BACKLOG.md` |
 | `spec-review` | 点名时审产品总纲；建设模式默认不跑 | 发现清单 |
 | `contract` | 接口、数据与错误码契约 | 契约文档 |
 | `design` | 架构/流程图与切片 | 图与切片后的看板 |
-| `build T-001` | 一片：RED→GREEN→整理→片内 review→review 后重构→集成验证 | `feat`（及有修改时的 `refactor`）提交 |
+| `build T-001` | 一片：开分支与草稿 PR→RED→GREEN→整理→片内 review→review 后重构→集成验证→CI 全绿后合并 | 已合并的任务 PR（内含 `feat` 及有修改时的 `refactor` 提交） |
 | `review T-001` | 只做片内 review，不改代码 | 发现清单与结论行 |
 | `refactor T-001` | 按 review 发现做行为不变重构并重跑聚焦验证 | `refactor` 提交 |
 | `test [T-001\|all]` | 聚焦或全量回归 | 测试输出 |
 | `ship` | 真实主线验收与交付结论 | 交付记录 |
-| `status` | 当前阶段、下一个就绪任务、未决问题 | 状态摘要 |
+| `status` | 当前阶段、下一个就绪任务、进行中的任务 PR、未决问题 | 状态摘要 |
 
 片内 review 清单见 [prompts/slice-review.md](prompts/slice-review.md)；项目 README 骨架见 [templates/PROJECT_README_TEMPLATE.md](templates/PROJECT_README_TEMPLATE.md)。
 
@@ -103,6 +104,15 @@ bash tools/init-project.sh /path/to/my-product \
 ```
 
 已有业务仓库或临时实战不想把编排文件混入 `git status` 时，可附加 `--local-exclude`（幂等写入 `.git/info/exclude`，不修改仓库 `.gitignore` 也不自动提交）。新项目会自动初始化 Git、按项目语言特征（Java/Go/TypeScript/Python/Rust）按需加载 `rules/lang/` 编码规范，并在缺失时生成面向人类阅读的根目录总索引 `README.md`。
+
+初始化后接线 PR 交付（会记录一条授权 DEC：允许推送 `task/*`、`chore/*` 分支，创建、更新并在 CI 全绿且片内 review 通过后合并 PR；直接推送基线分支、force push 和部署仍逐次确认）：
+
+```bash
+cd /path/to/my-product
+node orchestrator/process/prctl.mjs bootstrap --authorize   # 没有远端时用 gh 建私有仓库
+```
+
+已有远端但当前账号没有推送权限时，bootstrap 停下并说明原因，不降级为本地流程。仓库确实没有 CI 时，跳过检查要求必须由用户记录一条 DEC（`pr_delivery.checks_waiver`）。规则全文见 [PR 交付规则](rules/pr-delivery-rules.md)。
 
 `S|M|L` 根据实际复杂度选择；`single|multi` 根据交付关系选择。`multi` 同时提供 `--program-id`。产品目录与 Skill 仓库目录分开；完整步骤见[日期待办实操教程](docs/user-guide.zh-CN.md)。
 
@@ -118,7 +128,13 @@ node orchestrator/process/project-doctor.mjs --root . --json
 node orchestrator/process/reconcile.mjs --profile quick --read-only --concise
 ```
 
-第一条输出读取计划，第二条诊断迁移缺口，第三条执行控制面审计。快速通过不代表项目 lessons、真实业务旅程或跨项目实时验证已经通过。
+第一条输出读取计划（含读取相关 PR 的 `pr_context` 命令），第二条诊断迁移缺口，第三条执行控制面审计。任务上下文与进行中的任务：
+
+```bash
+node orchestrator/process/prctl.mjs related T-003 --deps T-001
+node orchestrator/process/prctl.mjs status
+```
+快速通过不代表项目 lessons、真实业务旅程或跨项目实时验证已经通过。
 
 完整检查执行项目真实命令，需要声明执行预算，并准备合适的数据、用户目录与网络隔离：
 
@@ -132,7 +148,7 @@ node orchestrator/process/reconcile.mjs --profile full
 bash tools/init-project.sh /path/to/my-product --update
 ```
 
-初始化中断、受管文件修改、旧钩子和配置缺失会给出具体诊断。核对候选与保留的备份后再迁移，详见[过程层说明](process/README.md)。GitHub CI 可用 `--ci github` 显式接入；模板仍需按项目工具链调整，远端 required checks 需要另外核实。
+旧项目更新后运行 `prctl.mjs bootstrap --authorize` 接线，并用 `prctl.mjs add-pr-column` 给看板加 PR 列。初始化中断、受管文件修改、旧钩子和配置缺失会给出具体诊断。核对候选与保留的备份后再迁移，详见[过程层说明](process/README.md)。GitHub CI 可用 `--ci github` 显式接入；模板仍需按项目工具链调整，远端 required checks 需要另外核实。
 
 ## 项目事实放在哪里
 
@@ -140,7 +156,8 @@ bash tools/init-project.sh /path/to/my-product --update
 | --- | --- |
 | `PRODUCT_SPEC.md` | 产品方向与确认范围 |
 | `PRODUCT_VOCABULARY.md` | 用户可见术语和状态文案 |
-| `BACKLOG.md` | 任务顺序与当前状态 |
+| `BACKLOG.md` | 任务顺序与当前状态，PR 列指向交付该任务的 PR |
+| 任务 PR（`task/<T-id>`） | 该任务的目标、改动、取舍、验证、片内 review 与遗留；合并后随 squash 进入 `git log` |
 | `orchestrator/ARTIFACT_MANIFEST.yaml` | 阶段状态 |
 | `orchestrator/DECISION_LOG.md` | 重要取舍和用户决策 |
 | `FRONTEND_VALIDATION_REPORT.md` | UI 风险触发时的真实旅程验证 |
@@ -155,12 +172,13 @@ bash tools/init-project.sh /path/to/my-product --update
 bash tools/selfcheck.sh
 ```
 
-v3.31.0 已通过 370 项源码测试（`tools/selfcheck.sh` 全部通过）。v3.30.0 曾另做独立的临时目录初始化、迁移和失败恢复验证；3.31.0 的新增内容为作者自测，独立行为验证未完成。此次验证不等于所有产品、操作系统或 Agent 宿主都已验收，也没有测量速度或成功率提升。
+v3.32.0 已通过 383 项源码测试（`tools/selfcheck.sh` 全部通过）。PR 交付的测试使用 `gh` 替身与本地 bare 仓库，真实执行分支推送与 squash 合并；另在带空格路径的新初始化项目里走通了 bootstrap → start → complete，前后 `reconcile` 均为绿。尚未对真实 GitHub 仓库跑完整闭环，3.31.0 与 3.32.0 的新增内容为作者自测，独立行为验证未完成。v3.30.0 曾另做独立的临时目录初始化、迁移和失败恢复验证。此次验证不等于所有产品、操作系统或 Agent 宿主都已验收，也没有测量速度或成功率提升。
 
 - 收据绑定证据内容；模拟数据和模型自报不能代替真实业务验收。
 - hook 覆盖依赖宿主，直接 shell/IDE 写入可能绕过即时检查。
 - 完整 lesson 执行器目前依赖 POSIX 进程组，进程终止机制不构成安全沙箱。
 - 产品范围、不可逆数据动作、部署和发布，按当前用户授权与实际影响处理。
+- PR 交付目前只支持 GitHub（经 `gh`）。任务分支合并后保留，UI 收据与自治步骤记录引用分支上的提交；仓库开启“合并后自动删除分支”会让这些记录无法核验。
 
 设计与验证依据见 [Astra 审计记录](decisions/astra-scaffold-audit.md)、[运行整改记录](docs/scaffold-audit.zh-CN.md)。执行预算规则见[超时预算与恢复](rules/timeout-budget-rules.md)。Agent 产品内核选型见[初始化架构设计](prompts/agent-architecture-initialization.md)。
 

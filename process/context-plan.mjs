@@ -49,6 +49,7 @@ const PACKS = {
     refs: [
       "workflows/v3-4-build.md",
       "gates/13-tdd-gate.md",
+      "rules/pr-delivery-rules.md",
     ],
   },
   ship: {
@@ -778,6 +779,17 @@ const result = {
   languages: languages.map(({ id, evidence }) => ({ id, evidence })),
   required_reads: requiredReads,
   required_project_reads: requiredProjectReads,
+  // PR 是任务上下文的载体：给出读取命令（需要网络与 gh），planner 本身不访问远端。
+  pr_context: reconcile.pr_delivery
+    ? {
+        policy: reconcile.pr_delivery.policy ?? null,
+        base_branch: reconcile.pr_delivery.base_branch ?? null,
+        read_command: `node orchestrator/process/prctl.mjs related ${args.task ?? "<T-id>"}`,
+      }
+    : {
+        policy: "unwired",
+        setup_command: "node orchestrator/process/prctl.mjs bootstrap --authorize",
+      },
   // required_reads 是路径指针，planner 不嵌入任何规则/模板正文。
   total_inline_bytes: 0,
   // 诊断值：指针对应文件在 read_root 中的字节总数，不计入上下文预算。
@@ -799,6 +811,11 @@ if (args.json) {
   for (const ref of result.required_reads) console.log(`- ${ref}`);
   console.log("required_project_reads:");
   for (const ref of result.required_project_reads) console.log(`- ${ref}`);
+  console.log(
+    result.pr_context.policy === "unwired"
+      ? `pr_context: 未接线（${result.pr_context.setup_command}）`
+      : `pr_context: ${result.pr_context.read_command}`,
+  );
   console.log(`total_inline_bytes: ${result.total_inline_bytes}`);
   console.log(`referenced_bytes: ${result.referenced_bytes}`);
 }

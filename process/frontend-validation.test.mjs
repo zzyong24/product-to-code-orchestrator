@@ -6,14 +6,18 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { wireExistingRepo } from "./test-support/pr-fixture.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VALIDATOR = path.join(HERE, "frontend-validation.mjs");
 const TASKCTL = path.join(HERE, "taskctl.mjs");
 const VERIFY_COMMAND = `node -e "process.stdout.write('journey-ok')"`;
 
+// strict 夹具已接线 PR 交付：taskctl complete 在任务分支上运行，需要 fake gh 环境。
+const PR_ENV = new Map();
+
 function run(script, args, cwd) {
-  return spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8" });
+  return spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8", env: PR_ENV.get(cwd) ?? process.env });
 }
 
 function writeBlock(file, tag, value) {
@@ -52,9 +56,17 @@ function setup({ strict = false, verifyCommand = "" } = {}) {
     [
       "# BACKLOG",
       "",
-      "| ID | 任务 | 状态 | 文档 | 审核 | 验收 | 一句话 |",
-      "|---|---|---|---|---|---|---|",
-      "| T-RADAR | 内容雷达分类切换 | 🔨 | [PAGE](PAGE.md) | — | 待验 | 列表/选择/详情连续 |",
+      ...(strict
+        ? [
+            "| ID | 任务 | 状态 | 文档 | 审核 | 验收 | PR | 一句话 |",
+            "|---|---|---|---|---|---|---|---|",
+            "| T-RADAR | 内容雷达分类切换 | 🔨 | [PAGE](PAGE.md) | — | 待验 | #1 | 列表/选择/详情连续 |",
+          ]
+        : [
+            "| ID | 任务 | 状态 | 文档 | 审核 | 验收 | 一句话 |",
+            "|---|---|---|---|---|---|---|",
+            "| T-RADAR | 内容雷达分类切换 | 🔨 | [PAGE](PAGE.md) | — | 待验 | 列表/选择/详情连续 |",
+          ]),
       "",
     ].join("\n"),
   );
@@ -101,6 +113,7 @@ function setup({ strict = false, verifyCommand = "" } = {}) {
     git(root, ["config", "user.name", "Frontend Validation Test"]);
     git(root, ["add", "BACKLOG.md", "PAGE.md", "src/ui.js", "orchestrator/process/reconcile.config.json"]);
     git(root, ["commit", "-m", "initial UI"]);
+    PR_ENV.set(root, wireExistingRepo(root, { taskId: "T-RADAR", title: "内容雷达分类切换" }));
   }
   return root;
 }
@@ -703,6 +716,8 @@ test("链接 journey contract 的 UI 任务不能把验收改成 — 绕过", ()
     backlogFile,
     fs.readFileSync(backlogFile, "utf8").replace("| — | 待验 |", "| — | — |"),
   );
+  // 绕过者会把改动提交到任务分支；PR 交付的干净工作区检查不能代替 journey contract 守卫。
+  git(root, ["commit", "-qam", "tamper acceptance"]);
   let r = run(
     TASKCTL,
     ["complete", "T-RADAR", "--backlog", "BACKLOG.md", "--evidence", "unit green"],
