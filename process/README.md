@@ -6,7 +6,8 @@
 
 | 工具 | 职责 |
 | --- | --- |
-| `context-plan.mjs` | 输出当前阶段/任务需要读取的路径，不内联整套规则 |
+| `context-plan.mjs` | 返回读取路径、适用工具及检查和证据要求，不运行工具 |
+| `product-tools.mjs` | [按需调用](../docs/product-tools.md) CLI 或 stdio MCP，读取改动或核对 UI 报告 |
 | `context-compile.mjs` | 派发、并行、自治时生成有边界的任务上下文 |
 | `rule-bundle.mjs` | 安装、固定、校验项目规则与所需材料；与运行时基线分开保护 |
 | `project-doctor.mjs` | 只读诊断规则、宿主钩子、入口引用与本地 CI 的迁移缺口 |

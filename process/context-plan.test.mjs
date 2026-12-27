@@ -710,6 +710,7 @@ test("Task Packet 内嵌同一确定性读取计划，只给路径不灌整篇�
   fs.copyFileSync(path.join(HERE, "context-compile.mjs"), path.join(root, "orchestrator", "process", "context-compile.mjs"));
   fs.copyFileSync(SCRIPT, path.join(root, "orchestrator", "process", "context-plan.mjs"));
   fs.copyFileSync(path.join(HERE, "rule-bundle.mjs"), path.join(root, "orchestrator", "process", "rule-bundle.mjs"));
+  fs.copyFileSync(path.join(HERE, "tool-catalog.mjs"), path.join(root, "orchestrator", "process", "tool-catalog.mjs"));
   const run = spawnSync(process.execPath, [path.join(root, "orchestrator", "process", "context-compile.mjs"), "T-001"], {
     cwd: root,
     encoding: "utf8",
@@ -717,6 +718,7 @@ test("Task Packet 内嵌同一确定性读取计划，只给路径不灌整篇�
   assert.equal(run.status, 0, run.stderr || run.stdout);
   const packet = fs.readFileSync(path.join(root, "orchestrator", "context", "T-001.md"), "utf8");
   assert.match(packet, /上下文读取计划/);
+  assert.match(packet, /可选工具.*review_code.*必须核对.*slice_review/);
   assert.match(packet, new RegExp(`读取根：.*${SKILL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
   assert.match(packet, /读取模式：adaptive/);
   assert.match(packet, /rules\/product-integrity-rules\.md/);
@@ -738,7 +740,7 @@ test("relocated project in a spaced directory plans every stage and compiles pac
   fs.renameSync(original, root);
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
   const processDir = path.join(root, "orchestrator", "process");
-  for (const file of ["context-plan.mjs", "context-compile.mjs", "rule-bundle.mjs"]) {
+  for (const file of ["context-plan.mjs", "context-compile.mjs", "rule-bundle.mjs", "tool-catalog.mjs"]) {
     fs.copyFileSync(path.join(HERE, file), path.join(processDir, file));
   }
   const install = spawnSync(process.execPath, [

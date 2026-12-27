@@ -588,6 +588,8 @@ function contextReadPlan(controls) {
       throw new Error("wrong schema, missing reads/read_root, or mismatched step");
     }
     return {
+      tools: parsed.available_tools ?? [],
+      checks: parsed.required_checks ?? [],
       reads: parsed.required_reads,
       projectReads: parsed.required_project_reads,
       packCount: parsed.packs.length,
@@ -675,6 +677,7 @@ ${docPaths.length ? docPaths.map((p) => `- \`${p}\``).join("\n") : "「文档」
 
 读取根：\`${displayReadRoot}\`
 读取模式：${contextPlan.compatibilityMode ? `compat-full — ${contextPlan.diagnostic ?? "legacy policy"}` : "adaptive"}
+可选工具（按缺口选用）：${contextPlan.tools.join("、") || "按本地能力核对"}。必须核对：${contextPlan.checks.join("、") || "以阶段门为准"}。
 项目语言：${contextPlan.languages.length ? contextPlan.languages.map((item) => `${item.id}（${item.evidence}）`).join("、") : "未检测到受支持语言特征，不加载语言规范"}
 
 ${contextReads.length ? contextReads.map((p) => `- \`${p}\``).join("\n") : "(无额外读取路径)"}

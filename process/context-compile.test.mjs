@@ -22,6 +22,7 @@ function fixture(t, {
   fs.copyFileSync(path.join(HERE, "context-compile.mjs"), path.join(processDir, "context-compile.mjs"));
   fs.copyFileSync(path.join(HERE, "context-plan.mjs"), path.join(processDir, "context-plan.mjs"));
   fs.copyFileSync(path.join(HERE, "rule-bundle.mjs"), path.join(processDir, "rule-bundle.mjs"));
+  fs.copyFileSync(path.join(HERE, "tool-catalog.mjs"), path.join(processDir, "tool-catalog.mjs"));
   fs.writeFileSync(
     path.join(root, "orchestrator", "ARTIFACT_MANIFEST.yaml"),
     'project:\n  current_stage: "4-build"\nscale_class: "S"\n',
@@ -589,7 +590,7 @@ function sClassFixture(t, { executionMode = "interactive", manifestClass = "S", 
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const processDir = path.join(root, "orchestrator", "process");
   fs.mkdirSync(processDir, { recursive: true });
-  for (const file of ["context-compile.mjs", "context-plan.mjs", "rule-bundle.mjs"]) {
+  for (const file of ["context-compile.mjs", "context-plan.mjs", "rule-bundle.mjs", "tool-catalog.mjs"]) {
     fs.copyFileSync(path.join(HERE, file), path.join(processDir, file));
   }
   fs.writeFileSync(

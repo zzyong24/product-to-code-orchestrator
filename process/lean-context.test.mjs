@@ -97,6 +97,25 @@ function commitAll(root, message) {
   assert.equal(commit.status, 0, commit.stderr || commit.stdout);
 }
 
+test("planner suggests tools without running Git, requiring tool calls or loading new rule packs", t => {
+  const root = contextFixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const plan = plannedReads(root, "1-plan");
+  assert.deepEqual(plan.available_tools, ["inspect_impact"]);
+  const build = plannedReads(root, "4-build");
+  assert.deepEqual(build.available_tools, ["inspect_impact", "review_code"]);
+  assert.ok(build.required_checks.includes("slice_review"));
+  assert.ok(build.required_checks.includes("task_pr_and_ci"));
+  assert.ok(!build.evidence.includes("journey_receipt"));
+  const ui = plannedReads(root, "4-build", "T-UI");
+  assert.ok(ui.available_tools.includes("review_ui"));
+  assert.ok(ui.required_checks.includes("real_ui_journey"));
+  assert.ok(ui.evidence.includes("journey_receipt"));
+  assert.equal(ui.total_inline_bytes, 0);
+  assert.ok(ui.constraints.includes("existing_gates_apply"));
+  assert.equal(fs.existsSync(path.join(root, ".git")), false);
+});
+
 test("高频入口、路由和产品总纲模板都有硬上下文预算", () => {
   assert.equal(words("SKILL.md") <= 7500, true, `SKILL.md=${words("SKILL.md")} bytes`);
   assert.equal(words("AGENTS_TEMPLATE.md") <= 3000, true, `AGENTS_TEMPLATE=${words("AGENTS_TEMPLATE.md")} bytes`);

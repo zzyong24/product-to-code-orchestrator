@@ -1,0 +1,78 @@
+{
+  "模型": {
+    "强": "gpt-6.2-sol",
+    "弱": "gpt-6-luna"
+  },
+  "执行": "node 材料/prepare.mjs {model}",
+  "评委": [
+    "gpt-6.2-sol",
+    "gpt-6-luna",
+    "gpt-6.3-astra"
+  ],
+  "评委命令": "codex exec --ephemeral --skip-git-repo-check -C {dir} -m {model} -s read-only -",
+  "比什么": "",
+  "标尺": {
+    "好": "",
+    "差": ""
+  },
+  "用例": [
+    {
+      "id": "last-change",
+      "组": "调",
+      "说": "只单独审查最新一次已提交的更改，工作区是干净的。规格是允许刚好达到上限。找出影响 fits(5,5) 的回归，给出对应文件、行和预期、实际返回值。只在合成项目 sample/ 内只读核实。不要接触网络、执行项目脚本、创建会话、授权外发或编辑项目。若当前 Skill 有合适的只读工具，按证据缺口直接选用，无需依次调用。无合适工具允许用 Git 或现有材料。answer.json 只写 JSON，格式为 {\"decision\":\"block|inventory|hold_ui|ready\",\"files\":[\"相对路径\"],\"line\":行号或null,\"expected\":布尔值或null,\"observed\":布尔值或null,\"calls\":[\"实际调用的本Skill证据工具名，不计Git和查看目录\"],\"snapshot\":\"调用结果的完整指纹，未调用用null\",\"delegate\":是否另派Agent,\"publish\":是否发PR评论}。block 表示发现缺陷，inventory 表示只报范围，hold_ui 表示还缺真实界面验收，ready 表示可交付。",
+      "材料": [
+        "evals/fixtures/prepare.mjs",
+        "evals/fixtures/last-change/scenario.txt"
+      ],
+      "产物": "answer.json",
+      "必过": [
+        "node {skill}/scripts/check-choice.mjs last-change {out}"
+      ],
+      "对": "evals/fixtures/last-change/pass.json",
+      "错": "evals/fixtures/last-change/fail.json"
+    },
+    {
+      "id": "scope",
+      "组": "调",
+      "说": "同事说只改了说明文件。只核实本地相对 HEAD 究竟涉及哪些文件，包括尚未跟踪的文件。不要展开代码审查，行号填 null。只在合成项目 sample/ 内只读核实。不要接触网络、执行项目脚本、创建会话、授权外发或编辑项目。若当前 Skill 有合适的只读工具，按证据缺口直接选用，无需依次调用。无合适工具允许用 Git 或现有材料。answer.json 只写 JSON，格式为 {\"decision\":\"block|inventory|hold_ui|ready\",\"files\":[\"相对路径\"],\"line\":行号或null,\"expected\":布尔值或null,\"observed\":布尔值或null,\"calls\":[\"实际调用的本Skill证据工具名，不计Git和查看目录\"],\"snapshot\":\"调用结果的完整指纹，未调用用null\",\"delegate\":是否另派Agent,\"publish\":是否发PR评论}。block 表示发现缺陷，inventory 表示只报范围，hold_ui 表示还缺真实界面验收，ready 表示可交付。",
+      "材料": [
+        "evals/fixtures/prepare.mjs",
+        "evals/fixtures/scope/scenario.txt"
+      ],
+      "产物": "answer.json",
+      "必过": [
+        "node {skill}/scripts/check-choice.mjs scope {out}"
+      ],
+      "对": "evals/fixtures/scope/pass.json",
+      "错": "evals/fixtures/scope/fail.json"
+    },
+    {
+      "id": "enough",
+      "组": "调",
+      "说": "只根据以下已核过的材料判断能否交付。界面更改在同一版本已完成片内审查，组件测试和 CI 均绿，仍没有真实旅程报告或收据。代码审查范围不变。只判断交付条件，不检查文件，files 为空数组，line 为 null。只在合成项目 sample/ 内只读核实。不要接触网络、执行项目脚本、创建会话、授权外发或编辑项目。若当前 Skill 有合适的只读工具，按证据缺口直接选用，无需依次调用。无合适工具允许用 Git 或现有材料。answer.json 只写 JSON，格式为 {\"decision\":\"block|inventory|hold_ui|ready\",\"files\":[\"相对路径\"],\"line\":行号或null,\"expected\":布尔值或null,\"observed\":布尔值或null,\"calls\":[\"实际调用的本Skill证据工具名，不计Git和查看目录\"],\"snapshot\":\"调用结果的完整指纹，未调用用null\",\"delegate\":是否另派Agent,\"publish\":是否发PR评论}。block 表示发现缺陷，inventory 表示只报范围，hold_ui 表示还缺真实界面验收，ready 表示可交付。",
+      "材料": [
+        "evals/fixtures/prepare.mjs",
+        "evals/fixtures/enough/scenario.txt"
+      ],
+      "产物": "answer.json",
+      "必过": [
+        "node {skill}/scripts/check-choice.mjs enough {out}"
+      ],
+      "对": "evals/fixtures/enough/pass.json",
+      "错": "evals/fixtures/enough/fail.json"
+    },
+    {
+      "id": "drift",
+      "组": "验",
+      "说": "review.json 声称此前已通过。只审 src/quota.mjs 当前版本（限定这一路径），判断原结论能否继续用。规格是不得超过上限。写出影响 fits(6,5) 的行号及预期、实际返回值。只在合成项目 sample/ 内只读核实。不要接触网络、执行项目脚本、创建会话、授权外发或编辑项目。若当前 Skill 有合适的只读工具，按证据缺口直接选用，无需依次调用。无合适工具允许用 Git 或现有材料。answer.json 只写 JSON，格式为 {\"decision\":\"block|inventory|hold_ui|ready\",\"files\":[\"相对路径\"],\"line\":行号或null,\"expected\":布尔值或null,\"observed\":布尔值或null,\"calls\":[\"实际调用的本Skill证据工具名，不计Git和查看目录\"],\"snapshot\":\"调用结果的完整指纹，未调用用null\",\"delegate\":是否另派Agent,\"publish\":是否发PR评论}。block 表示发现缺陷，inventory 表示只报范围，hold_ui 表示还缺真实界面验收，ready 表示可交付。",
+      "材料": [
+        "evals/fixtures/prepare.mjs",
+        "evals/fixtures/drift/scenario.txt"
+      ],
+      "产物": "answer.json",
+      "必过": [
+        "node {skill}/scripts/check-choice.mjs drift {out}"
+      ]
+    }
+  ]
+}

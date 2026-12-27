@@ -250,6 +250,25 @@ function completeStrictReceipt(root, report = strictReport(root)) {
   return result;
 }
 
+test("review_ui reuses real report validation without executing the configured command or issuing a receipt", async t => {
+  const root = setup({ strict: true, verifyCommand: "touch unauthorized-run" });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { callTool } = await import("./product-tools.mjs");
+  const report = "FRONTEND_VALIDATION_REPORT.md";
+  const input = { task: "T-RADAR", report };
+  const current = strictReport(root);
+  writeBlock(path.join(root, report), "frontend-validation", current);
+  const before = fs.readFileSync(path.join(root, "BACKLOG.md"), "utf8");
+  const result = await callTool(root, "review_ui", input);
+  assert.equal(result.state, "report_checked");
+  assert.equal(result.executed, false);
+  assert.equal(result.reportSha, fileSha(path.join(root, report)).slice(0, 12));
+  assert.equal(fs.existsSync(path.join(root, "unauthorized-run")), false);
+  assert.equal(fs.readFileSync(path.join(root, "BACKLOG.md"), "utf8"), before);
+  writeBlock(path.join(root, report), "frontend-validation", { ...current, checks: [] });
+  await assert.rejects(callTool(root, "review_ui", input));
+});
+
 test("内容雷达：列表测试全绿但 selection/detail 后置条件缺失时稳定 FAIL", () => {
   const root = setup();
   const broken = baseReport({

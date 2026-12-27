@@ -7,14 +7,22 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const env = { ...process.env, GIT_AUTHOR_NAME: "Migration Test", GIT_AUTHOR_EMAIL: "migration@example.test", GIT_COMMITTER_NAME: "Migration Test", GIT_COMMITTER_EMAIL: "migration@example.test" };
+const env = { ...process.env, GIT_CEILING_DIRECTORIES: fs.realpathSync(os.tmpdir()), GIT_AUTHOR_NAME: "Migration Test", GIT_AUTHOR_EMAIL: "migration@example.test", GIT_COMMITTER_NAME: "Migration Test", GIT_COMMITTER_EMAIL: "migration@example.test" };
 const run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, env, encoding: "utf8" });
+
+function assertFixtureRepo(root) {
+  const top = run("git", ["rev-parse", "--show-toplevel"], root);
+  assert.equal(top.status, 0, top.stderr);
+  assert.equal(fs.realpathSync(top.stdout.trim()), fs.realpathSync(root), "fixture must own its Git repository");
+  // init-project already commits the scaffold. Never stage or commit in an ancestor.
+  assert.equal(run("git", ["rev-parse", "--verify", "HEAD"], root).status, 0);
+}
 
 test("显式自治迁移创建可审计队列；不会从 DEC prose 猜任务或授权", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "autonomy-migrate-"));
   let r = run("bash", [path.join(SKILL, "tools/init-project.sh"), root, "--triage", "S", "--topology", "single", "--name", "fixture"], SKILL);
   assert.equal(r.status, 0, r.stderr || r.stdout);
-  run("git", ["add", "."], root); run("git", ["commit", "-m", "baseline"], root);
+  assertFixtureRepo(root);
   fs.rmSync(path.join(root, "orchestrator/process/modules.config.json"), { force: true });
   fs.rmSync(path.join(root, "orchestrator/progress.json"), { force: true });
   const input = path.join(root, "migration-input.json");
@@ -35,7 +43,7 @@ test("自治迁移对 step_depends_on 的 step 与依赖引用 fail-closed", () 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "autonomy-step-deps-"));
   let r = run("bash", [path.join(SKILL, "tools/init-project.sh"), root, "--triage", "S", "--topology", "single", "--name", "fixture"], SKILL);
   assert.equal(r.status, 0, r.stderr || r.stdout);
-  run("git", ["add", "."], root); run("git", ["commit", "-m", "baseline"], root);
+  assertFixtureRepo(root);
   fs.rmSync(path.join(root, "orchestrator/process/modules.config.json"), { force: true });
   fs.rmSync(path.join(root, "orchestrator/progress.json"), { force: true });
   const input = path.join(root, "migration-input.json");

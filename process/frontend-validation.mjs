@@ -6,7 +6,7 @@
 // and checks post-action state coherence, adverse conditions, real-data
 // witnesses, and the project-declared normal/minimum viewports.
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -182,9 +182,17 @@ function changedWatchedPaths(root, fromCommit, toCommit, watchedPaths) {
   );
 }
 
-function extractJsonBlock(file, tag) {
+function evidenceText(file, bounded = false) {
+  if (bounded) {
+    const info = statSync(file);
+    if (!info.isFile() || info.size > 4 * 1024 * 1024) throw new Error("Expected a regular evidence file up to 4 MiB");
+  }
+  return readFileSync(file, "utf8");
+}
+
+function extractJsonBlock(file, tag, bounded = false) {
   if (!existsSync(file)) throw new Error(`${path.basename(file)} 不存在`);
-  const source = readFileSync(file, "utf8");
+  const source = evidenceText(file, bounded);
   const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const matches = [
     ...source.matchAll(new RegExp(`\\\`\\\`\\\`${escaped}\\s*\\n([\\s\\S]*?)\\n\\\`\\\`\\\``, "g")),
@@ -214,7 +222,7 @@ function findInternalJargon(text) {
   return [...matches];
 }
 
-function validateVisibleCopyEvidence(root, report, contract, taskId) {
+function validateVisibleCopyEvidence(root, report, contract, taskId, bounded = false) {
   const errors = [];
   const required =
     contract?.schema === "frontend-journey-contract/v2" ||
@@ -239,7 +247,7 @@ function validateVisibleCopyEvidence(root, report, contract, taskId) {
   try {
     artifactFile = resolveInside(root, evidence.artifact_path, "visible copy artifact");
     if (!existsSync(artifactFile)) throw new Error(`${evidence.artifact_path} 不存在`);
-    source = readFileSync(artifactFile, "utf8");
+    source = evidenceText(artifactFile, bounded);
     artifact = JSON.parse(source);
   } catch (error) {
     errors.push(`visible_copy artifact 无法读取: ${error.message}`);
@@ -516,16 +524,16 @@ function validateReportAgainstContract(
   return errors;
 }
 
-export function validateFrontendReport({ root, reportPath, taskId }) {
-  const config = readFrontendConfig(root);
+export function validateFrontendReport({ root, reportPath, taskId, bounded = false }) {
+  const config = readFrontendConfig(root, bounded);
   const requireCodeBinding = config.receipt_policy === "required";
   const reportFile = resolveInside(root, reportPath, "frontend validation report");
-  const { value: report, source } = extractJsonBlock(reportFile, "frontend-validation");
+  const { value: report, source } = extractJsonBlock(reportFile, "frontend-validation", bounded);
   if (!clean(report.contract_path)) throw new Error("report.contract_path 不能为空");
   const contractFile = resolveInside(root, report.contract_path, "frontend journey contract");
   const { value: contract, source: contractSource } = extractJsonBlock(
     contractFile,
-    "frontend-journey-contract",
+    "frontend-journey-contract", bounded,
   );
   const contractSha = sha(contractSource).slice(0, 12);
   const watched = normalizeWatchedPaths(root, contract?.watched_paths, {
@@ -540,7 +548,7 @@ export function validateFrontendReport({ root, reportPath, taskId }) {
         })
       : [];
   const visibleCopy = JOURNEY_SCHEMAS.has(contract?.schema)
-    ? validateVisibleCopyEvidence(root, report, contract, taskId)
+    ? validateVisibleCopyEvidence(root, report, contract, taskId, bounded)
     : { errors: [], artifactSha: null, captureCount: 0 };
   const errors = [...contractErrors, ...reportErrors, ...visibleCopy.errors];
   if (errors.length) throw new Error(errors.join("\n"));
@@ -615,12 +623,12 @@ function documentHasJourneyContract(root, documentCell) {
   return false;
 }
 
-function readFrontendConfig(root) {
+function readFrontendConfig(root, bounded = false) {
   const file = path.join(root, "orchestrator", "process", "reconcile.config.json");
   if (!existsSync(file)) return { receipt_policy: "legacy", frontend_verify_commands: {} };
   let config;
   try {
-    config = JSON.parse(readFileSync(file, "utf8"));
+    config = JSON.parse(evidenceText(bounded ? resolveInside(root, file, "frontend config") : file, bounded));
   } catch (error) {
     throw new Error(`reconcile.config.json 无法安全读取: ${error.message}`);
   }

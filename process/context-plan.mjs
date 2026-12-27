@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { selection } from "./tool-catalog.mjs";
 import { projectRuleBundle } from "./rule-bundle.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -779,6 +780,8 @@ const result = {
   languages: languages.map(({ id, evidence }) => ({ id, evidence })),
   required_reads: requiredReads,
   required_project_reads: requiredProjectReads,
+  // Local suggestions and evidence requirements only. Never run tools during discovery.
+  ...selection({ stage: stagePack, ui: reasons.has("ui") }),
   // PR 是任务上下文的载体：给出读取命令（需要网络与 gh），planner 本身不访问远端。
   pr_context: reconcile.pr_delivery
     ? {
@@ -807,6 +810,7 @@ if (args.json) {
   if (result.diagnostic) console.log(`diagnostic: ${result.diagnostic}`);
   console.log(`packs: ${result.packs.map((pack) => pack.id).join(", ")}`);
   console.log(`languages: ${result.languages.map((item) => `${item.id} (${item.evidence})`).join(", ") || "(none)"}`);
+  for (const key of ["available_tools", "required_checks", "constraints", "evidence"]) console.log(key + ": " + result[key].join(", "));
   console.log("required_reads:");
   for (const ref of result.required_reads) console.log(`- ${ref}`);
   console.log("required_project_reads:");

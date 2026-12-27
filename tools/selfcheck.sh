@@ -5,6 +5,19 @@
 # Exit 0 = intact · 1 = integrity broken (list printed).
 set -uo pipefail
 cd "$(dirname "$0")/.."
+# Tests initialize and commit synthetic repos. Never inherit a surrounding
+# checkout, a hook's index, or a previous run's logs (TMPDIR may be in a repo).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+SELFTEST=$(mktemp -d "${TMPDIR:-/tmp}/product-selfcheck.XXXXXXXX") || exit 1
+SELFTEST=$(cd "$SELFTEST" && pwd -P) || exit 1
+export TMPDIR="$SELFTEST/fixtures"
+mkdir "$TMPDIR" || exit 1
+export GIT_CEILING_DIRECTORIES="$SELFTEST${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
+if git -C "$TMPDIR" rev-parse --show-toplevel >/dev/null 2>&1; then
+  echo "Refusing to run tests inside an enclosing repository" >&2
+  exit 1
+fi
+echo "Selfcheck logs: $SELFTEST"
 FAIL=0
 ok(){ echo "✓ $*"; }
 bad(){ echo "✗ $*"; FAIL=1; }
@@ -296,7 +309,7 @@ grep -q '\.codex/hooks.json' tools/init-project.sh \
   && ok "Codex lean core hooks mounted by init-project" \
   || bad "Codex lifecycle hooks not mounted by init-project"
 for s in process/reconcile.mjs process/lesson-runner.mjs process/rule-bundle.mjs process/project-doctor.mjs process/lessonctl.mjs process/orphan-scan.mjs process/progress.mjs process/boundary-scan.mjs process/research-gate.mjs process/delivery-phase.mjs process/governance-guard.mjs process/autonomy-guard.mjs \
-         process/backlog-health.mjs process/taskctl.mjs process/context-plan.mjs process/context-compile.mjs process/parallel-isolation.mjs \
+         process/backlog-health.mjs process/taskctl.mjs process/context-plan.mjs process/product-tools.mjs process/context-compile.mjs process/parallel-isolation.mjs \
          process/reviewctl.mjs process/frontend-validation.mjs process/state-lock.mjs \
          process/program-gate.mjs process/strict-receipts-migrate.mjs \
          process/feature-sync.mjs process/knowledge-drift.mjs process/knowledge-coverage.mjs process/docs-health.mjs \
@@ -305,7 +318,7 @@ for s in process/reconcile.mjs process/lesson-runner.mjs process/rule-bundle.mjs
 done
 # Node 25 会等待部分跨仓 gate 测试遗留的子进程句柄；测试断言已经结束后应由 runner 收口，
 # 不能让自检无限悬挂。force-exit 只影响测试 runner，不掩盖任何失败断言/非零退出。
-if node --test --test-reporter=tap --test-force-exit process/*.test.mjs >/tmp/selfcheck-tests.out 2>&1; then ok "engine tests green"; else bad "engine tests RED (/tmp/selfcheck-tests.out)"; fi
+if node --test --test-reporter=tap --test-force-exit process/*.test.mjs >"$SELFTEST/tests.out" 2>&1; then ok "engine tests green"; else bad "engine tests RED ($SELFTEST/tests.out)"; fi
 node -e 'JSON.parse(require("fs").readFileSync("prompts/spec-reviewer.schema.json","utf8"))' 2>/dev/null \
   && ok "spec-reviewer schema parses" || bad "spec-reviewer schema invalid JSON"
 if node -e 'for (const f of ["templates/PROGRAM_CONFIG_TEMPLATE.json","templates/PROGRAM_RELEASE_SET_TEMPLATE.json","templates/PROGRAM_JOURNEY_RECEIPT_TEMPLATE.json"]) JSON.parse(require("fs").readFileSync(f,"utf8"))' 2>/dev/null; then
@@ -315,7 +328,7 @@ else
 fi
 # harness fail-closed semantics (Trust Repair regression suite): silent reviewer / missing state /
 # sole-writer / generate-preserves / unconfigured verify / L2 preflight — all cases must hold.
-if bash process/harness/semantics-test.sh >/tmp/selfcheck-semantics.out 2>&1; then ok "harness fail-closed semantics green"; else bad "harness semantics RED (/tmp/selfcheck-semantics.out)"; fi
+if bash process/harness/semantics-test.sh >"$SELFTEST/semantics.out" 2>&1; then ok "harness fail-closed semantics green"; else bad "harness semantics RED ($SELFTEST/semantics.out)"; fi
 
 # 6) behavioral probes: selftest fixture must FAIL (planted break), fresh templates must PASS
 node process/orphan-scan.mjs --control-dir examples/selftest-taskflow-lite/control >/dev/null 2>&1
@@ -347,4 +360,6 @@ fi
 
 echo "──────────────────────────────"
 [ "$FAIL" -eq 0 ] && echo "✓ skill integrity intact" || echo "✗ INTEGRITY BROKEN — inspect git log/status, restore the intended source, then use sync-to-lab.sh only with an explicit verified LAB_DIR"
+# Only remove successful runs' own disposable fixtures. Keep the TAP and harness logs.
+if [ "$FAIL" -eq 0 ]; then rm -rf "$SELFTEST/fixtures"; fi
 exit "$FAIL"

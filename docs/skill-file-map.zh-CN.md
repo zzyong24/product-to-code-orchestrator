@@ -1,8 +1,10 @@
 # 模块与文件地图：这个 skill 的每一层由谁使用
 
-本地图对应 **3.32.0**，配合 [日期待办实操教程](./user-guide.zh-CN.md) 阅读。教程解释一次开发怎样发生；这里用于回答“这个文件负责什么、什么时候才用、应该改哪一处”。
+本地图对应 **3.33.0**，配合 [日期待办实操教程](./user-guide.zh-CN.md) 阅读。教程解释一次开发怎样发生；这里用于回答“这个文件负责什么、什么时候才用、应该改哪一处”。
 
 除明确写出“产品目录”外，下表路径均相对 **skill 源码目录**。文件名与命令保留原名，便于检索。表中的例子是使用场景，不表示这些功能已在示例产品中实现。
+
+在[工具使用说明](./product-tools.md)查找按需审查的入口。`process/tool-catalog.mjs` 定义目录与阶段建议。`process/product-tools.mjs` 管理调用、CLI 和可选的 MCP 接口。`process/change-review.mjs` 提取差异和行号。`process/frontend-validation.mjs` 核对界面报告。`process/context-plan.mjs` 只提示当前可选项和必须核对的证据。
 
 ## 一、先掌握三个目录和两条执行链
 
