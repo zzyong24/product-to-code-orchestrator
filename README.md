@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://zzyong24.github.io/product-to-code-orchestrator/">交互架构图</a> ·
   <a href="SKILL.md">Skill 使用说明</a> ·
+  <a href="docs/product-tools.md">工具手册</a> ·
   <a href="docs/user-guide.zh-CN.md">实操教程</a> ·
   <a href="docs/skill-file-map.zh-CN.md">文件地图</a> ·
   <a href="evals/evals.json">评估用例</a>
@@ -22,7 +23,20 @@
 
 ## 按证据选工具
 
-3.34.0 将需求、设计、开发和交付中的 15 项工作开放给当前 Agent。按阶段或任务推荐 3 到 5 个，已有充分证据时可以跳过。测试、写入与独立评审各自需要授权。CLI 与可选 stdio MCP 共用接口，参阅[调用示例与边界](docs/product-tools.md)及[选型依据](docs/tool-selection-research.md)。普通 Git 项目可单独审查，无需初始化。
+3.34.0 提供 **15 个工具**。Agent 按阶段或任务意图获得 3 到 5 个候选，已有可靠证据时可以跳过调用。例如排查失败时，有日志和代码改动就直接用 `investigate_bug`，只想读懂日志则用 `diagnose_failure`。原有验收要求仍然有效。
+
+| 当前任务 | 可选工具 |
+|---|---|
+| 澄清需求、核对验收项 | `clarify_requirements`、`review_spec` |
+| 检查架构与接口兼容性 | `review_architecture`、`check_contract` |
+| 确认影响范围、定位问题、重构 | `inspect_impact`、`investigate_bug`、`refactor_code` |
+| 审查代码、界面报告和敏感改动路径 | `review_code`、`review_ui`、`review_security` |
+| 执行测试、诊断日志、对照行为 | `run_tests`、`diagnose_failure`、`verify_behavior` |
+| 复核交付证据与 PR 快照 | `check_readiness`、`review_pr` |
+
+**多个 Bot 可共用一份安装。** 能访问 Skill 和项目、可运行 Node.js 的 Bot 可以直接调用 CLI，无需全局注册 MCP，也无需其他 Bot 转发。希望工具出现在原生列表时，可单独为相应宿主配置 [stdio MCP](docs/product-tools.md#可选的原生工具接口)。
+
+其中 13 个工具只读。`run_tests` 默认只列出获准的套件，`refactor_code` 默认只预览。执行测试和写入文件都要有明确授权及宿主策略。详见[调用示例与权限范围](docs/product-tools.md)和[设计依据](docs/tool-selection-research.md)。
 
 ## 能做什么
 
@@ -52,7 +66,7 @@
 
 ## 安装
 
-需要 Git、Bash、Node.js 和已登录的 [GitHub CLI](https://cli.github.com/)（`gh auth status`；PR 交付用它建仓库、开 PR、读检查和合并）。当前验证环境为 macOS、Node.js 26；普通初始化不需要安装 npm 依赖。独立的 `process/harness/` 串行运行器还需要 Claude CLI；宿主是否支持 hook 或并行执行，以实际宿主为准。
+准备 Git、Bash 和 Node.js。普通初始化和工具 CLI 无需安装 npm 依赖。独立审查本地改动无需登录 GitHub。进入任务 PR 交付时，需要已登录的 [GitHub CLI](https://cli.github.com/)（`gh auth status`）。独立的 `process/harness/` 串行运行器另需 Claude CLI。
 
 Codex 示例：
 
@@ -72,7 +86,22 @@ git clone https://github.com/zzyong24/product-to-code-orchestrator.git \
 
 ## 使用
 
-在支持 Skill 的 Agent 中描述目标，例如：
+### 在现有 Git 项目中直接调用
+
+从项目根目录运行以下命令即可查看排障候选并审查当前改动，无需初始化项目。示例沿用上面的 Codex 安装目录，其他宿主将 `tool` 改成实际入口即可。
+
+```bash
+tool="$HOME/.codex/skills/product-to-code-orchestrator/process/product-tools.mjs"
+node "$tool" list --stage 'build' --intent 'bug'
+node "$tool" describe review_code
+node "$tool" call review_code '{}' --root '.'
+```
+
+`review_code` 默认对照 HEAD，返回变更位置和需要复核的文件。Agent 还要阅读相应实现与测试，判断行为是否正确。项目内置的 `orchestrator/process/product-tools.mjs` 跟随项目固定版本，升级共享 Skill 后，旧项目可继续使用原版或按[更新说明](#检查与更新)迁移。
+
+### 从产品目标开始
+
+可以这样向支持 Skill 的 Agent 描述目标。
 
 > 使用 $product-to-code-orchestrator，在指定产品目录实现一个本地日期待办工具。先确认现有代码与产品范围，再完成实现和验证。
 
@@ -176,9 +205,9 @@ bash tools/init-project.sh /path/to/my-product --update
 bash tools/selfcheck.sh
 ```
 
-3.34.0 的完整自测通过 414 项。在合成项目上覆盖 3.33.0 升级、重复更新和本地改动保护。用 Python MCP 客户端实测 stdio 初始化、发现、全部 15 个调用与错误处理。PR 流程使用本地仓库和 gh 替身，未在真实 GitHub 上发布或合并。对照结果和适用范围见[测评记录](evals/成绩.md)。
+3.34.0 在 macOS（Node.js 26）和 Linux（Node.js 24）各通过 414 项自测。在合成项目中通过 CLI 和 Python MCP 客户端分别调用了全部 15 个工具，也验证了从 3.33.0 升级、重复更新和保留项目本地修改。PR 测试使用本地仓库和模拟的 `gh`，没有操作真实 PR。
 
-[合成对照的原始分数和复核口径](evals/成绩.md)显示两版在四个任务上的最终判断持平。新工具提供了可复查的改动指纹与变更行定位。尚无证据证明节省时间、成本或提升真实项目的缺陷发现率。
+[本轮对照](evals/成绩.md)用两个模型分别运行两个版本，每个组合做 4 道合成题，共 16 次。强模型两版均答对 4/4，弱模型从 3/4 到 4/4。新版中，弱模型四次都选用了对应工具，强模型四次都直接查阅材料作答。样本量有限，无法据此推算真实项目的质量、成本或耗时变化。
 
 - 收据绑定证据内容；模拟数据和模型自报不能代替真实业务验收。
 - hook 覆盖依赖宿主，直接 shell/IDE 写入可能绕过即时检查。
