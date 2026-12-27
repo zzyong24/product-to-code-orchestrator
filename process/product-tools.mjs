@@ -1,57 +1,78 @@
 #!/usr/bin/env node
 // One catalog for the zero-config CLI, context planner and opt-in stdio MCP.
-// All calls are local reads. There is intentionally no shell or state mutation tool.
+// Only an explicit, operator-controlled launch policy can enable writing or execution.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { safePath, changeReview } from "./change-review.mjs";
-import { catalog } from "./tool-catalog.mjs";
+import { catalog, selection } from "./tool-catalog.mjs";
+import { plain as object, sensitivePath } from "./tool-files.mjs";
+import { readPolicy } from "./tool-actions.mjs";
 
 class InvalidInput extends Error {}
 function expect(valid, message) { if (!valid) throw new InvalidInput(message); }
-const object = x => x !== null && typeof x === "object" && !Array.isArray(x);
 function lookup(name) {
   const found = catalog.find(t => t.name === name);
   expect(found, "Unknown tool. Use list.");
   return found;
 }
-function validate(name, args) {
-  const { properties, required } = lookup(name).inputSchema;
-  expect(object(args) && required.every(k => Object.hasOwn(args, k)), "Expected object. Required: " + required.join(", "));
-  for (const [key, value] of Object.entries(args)) {
-    expect(Object.hasOwn(properties, key), "Unexpected tool argument");
-    const spec = properties[key];
-    if (key === "anchors") {
-      expect(args.snapshot && Array.isArray(value) && value.length >= spec.minItems && value.length <= spec.maxItems &&
-        value.every(a => object(a) && Object.keys(a).length === 3 && safePath(a.path) &&
-          spec.items.properties.side.enum.includes(a.side) && Number.isSafeInteger(a.line) && a.line > 0),
-        "Supply a matching snapshot and 1-32 {path, side: before|after, line} anchors");
-    } else if (key === "offset") {
-      expect(!args.paths && Number.isSafeInteger(value) && value >= spec.minimum, "Use a nonnegative offset without paths");
-    } else if (spec.type === "array") {
-      expect(Array.isArray(value) && value.length >= spec.minItems && value.length <= spec.maxItems &&
-        value.every(safePath) && new Set(value).size === value.length, "Expected unique project-relative paths (1-64)");
-    } else {
-      expect(typeof value === "string" && (!spec.pattern || new RegExp(spec.pattern).test(value)) &&
-        (key !== "report" || safePath(value)), "Invalid " + key);
+// Check exactly the schema vocabulary used by our catalog. No coercion or extra properties.
+function validateField(value, spec, label) {
+  const invalid = "Invalid " + label;
+  if (spec.type === "object") {
+    expect(object(value) && spec.required.every(k => Object.hasOwn(value,k)), invalid + ". Required: " + spec.required.join(", "));
+    for (const [key,v] of Object.entries(value)) {
+      expect(Object.hasOwn(spec.properties, key), "Unexpected tool argument");
+      validateField(v, spec.properties[key], key);
     }
+  } else if (spec.type === "array") {
+    expect(Array.isArray(value) && value.length >= spec.minItems && value.length <= spec.maxItems &&
+      (!spec.uniqueItems || new Set(value).size === value.length), invalid);
+    for (const item of value) validateField(item, spec.items, label);
+  } else if (spec.type === "integer") {
+    expect(Number.isSafeInteger(value) && value >= spec.minimum, invalid);
+  } else if (spec.type === "boolean") {
+    expect(typeof value === "boolean", invalid);
+  } else {
+    expect(spec.type === "string" && typeof value === "string" && !value.includes("\0") &&
+      value.length >= (spec.minLength ?? 0) && value.length <= (spec.maxLength ?? 1024) &&
+      Buffer.from(value, "utf8").toString("utf8") === value &&
+      (!spec.pattern || new RegExp(spec.pattern).test(value)) && (!spec.enum || spec.enum.includes(value)) &&
+      (!spec["x-local-path"] || safePath(value)), invalid);
   }
 }
-export async function callTool(root, name, args = {}) {
-  validate(name, args);
+export async function callTool(root, name, args = {}, policy = null) {
+  validateField(args, lookup(name).inputSchema, name);
+  expect(!args.anchors || args.snapshot, "Citations require a snapshot");
+  expect(!args.paths || args.offset === undefined, "Offset and paths are alternatives");
+  expect(!args.spec || !args.brief, "Pass a spec or a brief");
+  expect(!args.report || !["check_readiness","verify_behavior"].includes(name) || args.contract, "A report requires its contract");
+  expect(!args.ui_report || args.task, "A UI report requires a task");
   root = fs.realpathSync(root);
-  if (name !== "review_ui") return changeReview(root, args, name === "review_code");
-  const { validateFrontendReport } = await import("./frontend-validation.mjs");
-  const { reportSha, contractSha, checkIds, visibleCopyCaptureCount } =
-    validateFrontendReport({ root, reportPath: args.report, taskId: args.task, bounded: true });
-  return { state: "report_checked", executed: false, task: args.task, reportSha, contractSha, checkIds, visibleCopyCaptureCount };
+  if (policy && policy.root !== root) throw Error("Host policy belongs to a different root");
+  switch (name) {
+    case "inspect_impact": case "review_code":
+      return changeReview(root, args, name === "review_code");
+    case "review_spec": case "clarify_requirements": case "review_architecture": case "check_contract":
+      return (await import("./tool-design.mjs")).designTool(root, name, args);
+    case "run_tests": case "refactor_code":
+      return (await import("./tool-actions.mjs")).actionTool(root, name, args, policy);
+    case "review_ui":
+      expect(!sensitivePath(args.report), "Invalid report");
+      return (await import("./tool-delivery.mjs")).reviewUi(root, args.task, args.report);
+    case "verify_behavior": case "review_pr": case "check_readiness":
+      return (await import("./tool-delivery.mjs")).deliveryTool(root, name, args);
+    case "diagnose_failure": case "investigate_bug": case "review_security":
+      return (await import("./tool-diagnostics.mjs")).diagnosticTool(root, name, args);
+    default: throw new InvalidInput("Unsupported tool");
+  }
 }
 
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const brief = e => String(e.message).slice(0, 450);
+const brief = e => e?.syscall ? "Local I/O failed (" + (e.code ?? "unknown") + "). Check access and paths." : String(e.message).slice(0, 450);
 const content = obj => ({ content: [{ type: "text", text: JSON.stringify(obj) }], structuredContent: obj });
-async function serve(root) {
+async function serve(root, policy, visible) {
   let phase = "new";
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of lines) {
@@ -76,12 +97,13 @@ async function serve(root) {
         expect(typeof params?.protocolVersion === "string" && object(params.capabilities) && object(params.clientInfo), "Invalid initialize params");
         phase = "starting";
         send({ result: { protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
-          capabilities: { tools: { listChanged: false } }, serverInfo: { name: "product-tools", version: "1.0.0" } } });
+          capabilities: { tools: { listChanged: false } }, serverInfo: { name: "product-tools", version: "1.1.0" } } });
       } else if (phase !== "ready") error(-32600, "Initialize the server first");
-      else if (method === "tools/list") send({ result: { tools: catalog } });
+      else if (method === "tools/list") send({ result: { tools: visible } });
       else if (method === "tools/call") {
         expect(object(params) && typeof params.name === "string", "Expected tool name");
-        const result = await callTool(root, params.name, params.arguments);
+        expect(visible.some(t => t.name === params.name), "Unknown tool for this session");
+        const result = await callTool(root, params.name, params.arguments, policy);
         send({ result: content(result) });
       } else error(-32601, "Method not found");
     } catch (e) {
@@ -92,27 +114,36 @@ async function serve(root) {
 }
 
 async function main(argv) {
-  const index = argv.indexOf("--root");
-  let root = process.cwd();
-  if (index !== -1) {
-    expect(argv[index + 1], "Missing --root");
-    root = fs.realpathSync(argv.splice(index, 2)[1]);
-  }
+  const take = flag => {
+    const i = argv.indexOf(flag);
+    if (i < 0) return undefined;
+    expect(argv[i+1] && !argv[i+1].startsWith("--"), "Missing " + flag);
+    return argv.splice(i, 2)[1];
+  };
+  const dir = take("--root"), policyFile = take("--policy");
+  const stage = take("--stage"), intent = take("--intent");
+  const ui = argv.includes("--ui");
+  if (ui) argv.splice(argv.indexOf("--ui"),1);
+  const root = fs.realpathSync(dir ?? process.cwd());
   const [verb, name, json] = argv;
+  expect(!(stage || intent || ui) || ["--stdio","list"].includes(verb), "Selection flags require list or --stdio");
+  const visible = (stage || intent || ui)
+    ? selection({ stage: stage ?? "build", intent, ui }).available_tools.map(lookup) : catalog;
+  const policy = policyFile ? readPolicy(root, policyFile) : null;
   if (verb === "--stdio" && argv.length === 1) {
-    expect(index !== -1, "--stdio requires an explicit --root");
-    return serve(root);
+    expect(dir, "--stdio requires an explicit --root");
+    return serve(root, policy, visible);
   }
   let out;
-  if (verb === "list" && argv.length === 1) out = { tools: catalog };
+  if (verb === "list" && argv.length === 1) out = { tools: visible };
   else if (verb === "describe" && argv.length === 2) out = lookup(name);
   else if (verb === "call" && name && argv.length <= 3) {
     const input = json ?? (process.stdin.isTTY ? "" : fs.readFileSync(0, "utf8"));
     expect(Buffer.byteLength(input) <= 128 * 1024, "Input exceeds 128 KiB");
     let args;
     try { args = JSON.parse(input.trim() || "{}"); } catch { throw new InvalidInput("Expected valid JSON"); }
-    out = await callTool(root, name, args);
-  } else throw new InvalidInput("Usage: list | describe NAME | call NAME [JSON] | --stdio --root DIR");
+    out = await callTool(root, name, args, policy);
+  } else throw new InvalidInput("Usage: list [--stage STAGE --intent INTENT --ui] | describe NAME | call NAME [JSON] | --stdio --root DIR [--policy FILE]");
   process.stdout.write(JSON.stringify(out) + "\n");
 }
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

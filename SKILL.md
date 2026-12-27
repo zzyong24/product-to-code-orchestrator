@@ -32,10 +32,12 @@ bash <skill>/tools/init-project.sh <project-dir> --triage <S|M|L> --topology <si
 
 ## 按需执行
 
-- 单独审查直接读[片内 review](prompts/slice-review.md)。普通 Git 仓缺改动证据时，运行 `node <skill>/process/product-tools.mjs call review_code '{}' --root <project-dir>`。只查范围则换为 `inspect_impact`。不初始化、不改代码、不发评论、不合并。
-- 产品任务运行 `node orchestrator/process/context-plan.mjs --root <project-dir> [--task <T-id>] --json`。按 `read_root` 加载 `required_reads`，按产品根加载 `required_project_reads` 和实际依赖。未加载的说明不豁免程序检查。
+- 单步任务只取所需证据，免初始化。单独审代码读[片内 review](prompts/slice-review.md)，不改代码、不发评论、不合并。普通项目可用 `node <skill>/process/product-tools.mjs call review_code '{}' --root <project-dir>`。审已提交改动传 `base` 为片起点 SHA。
+- 产品任务运行 `node orchestrator/process/context-plan.mjs --root <project-dir> [--task <T-id>] [--intent bug|test|refactor|ui|security|pr] --json`。按 `read_root` 加载 `required_reads`，按产品根加载 `required_project_reads` 和实际依赖。未加载的说明不豁免程序检查。
 - [阶段路由](prompts/stage-router.md)确定当前目标。“继续”取最上面的依赖就绪任务。首次 BUILD 先过[项目基线](prompts/project-bootstrap.md)。授权和提问遵循[公共流程](workflows/_COMMON.md)。
-- 先看缺哪项 `evidence`，从 `available_tools` 任选或不用。范围不清用 `inspect_impact`，已知要审的文件直接用 `review_code`（`paths` 传项目相对路径），有 UI 旅程报告才用 `review_ui`。宿主无原生工具时从项目根运行 `node orchestrator/process/product-tools.mjs call review_code '{}'`。已提交改动传 `base` 为片起点 SHA。工具只提供证据，`required_checks` 和 `constraints` 仍生效。
+- 按 `evidence` 从 `available_tools` 任选或跳过。15 个[工具](docs/product-tools.md)共用 CLI 和可选 MCP。在项目根用 `node orchestrator/process/product-tools.mjs list [--stage build --intent bug]`，`describe NAME` 看参数，`call NAME 'JSON'` 调用。无项目引擎用上面的 Skill 路径。
+- 需求缺口 `review_spec`，关键歧义 `clarify_requirements`，依赖 `review_architecture`，接口变化 `check_contract`。范围 `inspect_impact`，故障与差异交叉 `investigate_bug`，仅日志 `diagnose_failure`。审代码 `review_code`，审权限与依赖 `review_security`，有旅程报告才用 `review_ui`。行为对照 `verify_behavior`，PR 快照 `review_pr`，交付缺口 `check_readiness`。
+- `refactor_code` 默认预览，`run_tests` 无参只列可用套件。仅经授权和宿主预设策略可应用修改或执行测试，禁止自行扩大策略。`required_checks` 和 `constraints` 仍生效。
 - 同范围、同版本的有效证据可复用。代码变更、失败或新风险才重查受影响项。默认当前会话自查，独立且获准的工作才并行。交互式单会话不建包，仅派发、并行或自治时用 `context-compile.mjs <T-id>` 并核对隔离。
 - 新项目 `buildout` 不运行正式审核，持续实现、验证、集成与验收。稳定后由用户决定用 `delivery-phase.mjs promote` 单向进入 `maintenance`。
 

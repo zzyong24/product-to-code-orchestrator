@@ -748,3 +748,29 @@ test("链接 journey contract 的 UI 任务不能把验收改成 — 绕过", ()
   assert.equal(r.status, 1);
   assert.match(r.stderr + r.stdout, /不能以 验收=— 绕过/);
 });
+
+test("readiness reuses a taskctl UI receipt, rejects drift and never runs the journey itself", async t => {
+  const root = setup({ strict: true, verifyCommand: VERIFY_COMMAND });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { callTool } = await import("./product-tools.mjs");
+  const check = () => callTool(root, "check_readiness", {
+    ui: true, task: "T-RADAR", ui_report: "FRONTEND_VALIDATION_REPORT.md",
+  });
+  completeStrictReceipt(root);
+  const events = path.join(root, "orchestrator", "events.ndjson");
+  const original = fs.readFileSync(events, "utf8");
+  const current = await check();
+  assert.equal(current.ui.receipt, "current");
+  assert.ok(!current.blockers.includes("real_ui_journey"));
+  assert.ok(current.blockers.includes("verification"));
+  assert.equal(fs.readFileSync(events, "utf8"), original);
+  fs.writeFileSync(events, original.replace(/"verification_executed":\s*true/, '"verification_executed":false'));
+  assert.ok((await check()).blockers.includes("real_ui_journey"));
+  fs.writeFileSync(events, original);
+  fs.appendFileSync(path.join(root, "src", "ui.js"), "// update\n");
+  assert.ok((await check()).blockers.includes("real_ui_journey"));
+  git(root, ["add", "src/ui.js"]);
+  git(root, ["commit", "-m", "watched change"]);
+  assert.ok((await check()).blockers.includes("real_ui_journey"));
+  assert.equal(fs.readFileSync(events, "utf8"), original);
+});

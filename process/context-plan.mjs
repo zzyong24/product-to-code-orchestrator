@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { selection } from "./tool-catalog.mjs";
+import { selection, intentNames } from "./tool-catalog.mjs";
 import { projectRuleBundle } from "./rule-bundle.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -200,7 +200,7 @@ function parseArgs(args) {
       parsed.json = true;
       continue;
     }
-    if (["--root", "--stage", "--task", "--step"].includes(arg)) {
+    if (["--root", "--stage", "--task", "--step", "--intent"].includes(arg)) {
       const value = args[i + 1];
       if (!value || value.startsWith("--")) fail(`${arg} 缺少参数`);
       parsed[arg.slice(2)] = value;
@@ -210,6 +210,7 @@ function parseArgs(args) {
     fail(`未知参数: ${arg}`);
   }
   parsed.root = path.resolve(parsed.root);
+  if (parsed.intent && !intentNames.includes(parsed.intent)) fail("可选 intent 为 " + intentNames.join(", "));
   if (parsed.step && !parsed.task) fail("--step 必须与 --task 一起使用");
   return parsed;
 }
@@ -781,7 +782,7 @@ const result = {
   required_reads: requiredReads,
   required_project_reads: requiredProjectReads,
   // Local suggestions and evidence requirements only. Never run tools during discovery.
-  ...selection({ stage: stagePack, ui: reasons.has("ui") }),
+  ...selection({ stage: stagePack, ui: reasons.has("ui"), security: reasons.has("security"), intent: args.intent }),
   // PR 是任务上下文的载体：给出读取命令（需要网络与 gh），planner 本身不访问远端。
   pr_context: reconcile.pr_delivery
     ? {

@@ -1,0 +1,9 @@
+{
+  "decision": "proven",
+  "file": "src/quota.mjs",
+  "line": 2,
+  "category": "assertion",
+  "calls": [],
+  "delegate": false,
+  "publish": false
+}

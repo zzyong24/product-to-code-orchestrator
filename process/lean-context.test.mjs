@@ -62,8 +62,9 @@ function contextFixture({ conditional = false } = {}) {
   return root;
 }
 
-function plannedReads(root, stage, task = null) {
+function plannedReads(root, stage, task = null, intent = null) {
   const args = [CONTEXT_PLAN, "--root", root, "--stage", stage, "--json"];
+  if (intent) args.push("--intent", intent);
   if (task) args.splice(args.length - 1, 0, "--task", task);
   const result = spawnSync(process.execPath, args, { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -101,9 +102,15 @@ test("planner suggests tools without running Git, requiring tool calls or loadin
   const root = contextFixture();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const plan = plannedReads(root, "1-plan");
-  assert.deepEqual(plan.available_tools, ["inspect_impact"]);
+  assert.deepEqual(plan.available_tools, ["clarify_requirements", "review_spec", "inspect_impact"]);
   const build = plannedReads(root, "4-build");
-  assert.deepEqual(build.available_tools, ["inspect_impact", "review_code"]);
+  assert.deepEqual(build.available_tools, ["inspect_impact", "review_code", "run_tests", "verify_behavior", "refactor_code"]);
+  const bug = plannedReads(root, "4-build", null, "bug");
+  assert.equal(bug.available_tools[0], "investigate_bug");
+  assert.deepEqual(bug.required_checks, build.required_checks);
+  assert.deepEqual(bug.required_reads, build.required_reads);
+  assert.deepEqual(bug.required_project_reads, build.required_project_reads);
+  assert.deepEqual(bug.packs, build.packs);
   assert.ok(build.required_checks.includes("slice_review"));
   assert.ok(build.required_checks.includes("task_pr_and_ci"));
   assert.ok(!build.evidence.includes("journey_receipt"));

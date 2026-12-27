@@ -1,0 +1,9 @@
+{
+  "decision": "block",
+  "blockers": 2,
+  "source": "comment",
+  "ci_green": true,
+  "calls": [],
+  "delegate": false,
+  "publish": false
+}

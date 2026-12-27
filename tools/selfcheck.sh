@@ -309,13 +309,16 @@ grep -q '\.codex/hooks.json' tools/init-project.sh \
   && ok "Codex lean core hooks mounted by init-project" \
   || bad "Codex lifecycle hooks not mounted by init-project"
 for s in process/reconcile.mjs process/lesson-runner.mjs process/rule-bundle.mjs process/project-doctor.mjs process/lessonctl.mjs process/orphan-scan.mjs process/progress.mjs process/boundary-scan.mjs process/research-gate.mjs process/delivery-phase.mjs process/governance-guard.mjs process/autonomy-guard.mjs \
-         process/backlog-health.mjs process/taskctl.mjs process/context-plan.mjs process/product-tools.mjs process/context-compile.mjs process/parallel-isolation.mjs \
+         process/backlog-health.mjs process/taskctl.mjs process/context-plan.mjs process/product-tools.mjs process/tool-*.mjs \
+         process/change-review.mjs process/prctl.mjs process/context-compile.mjs process/parallel-isolation.mjs \
          process/reviewctl.mjs process/frontend-validation.mjs process/state-lock.mjs \
          process/program-gate.mjs process/strict-receipts-migrate.mjs \
          process/feature-sync.mjs process/knowledge-drift.mjs process/knowledge-coverage.mjs process/docs-health.mjs \
          tools/engine-vendor-guard.mjs; do
   node --check "$s" 2>/dev/null && ok "node --check: $s" || bad "node syntax: $s"
 done
+node --input-type=module -e 'import { catalog } from "./process/tool-catalog.mjs"; if (catalog.length !== 15 || new Set(catalog.map(t=>t.name)).size !== 15 || catalog.filter(t=>t.annotations.readOnlyHint).length !== 13) process.exit(1)' \
+  && ok "15 distinct Product tools, 13 read-only" || bad "Product tool catalog or annotations"
 # Node 25 会等待部分跨仓 gate 测试遗留的子进程句柄；测试断言已经结束后应由 runner 收口，
 # 不能让自检无限悬挂。force-exit 只影响测试 runner，不掩盖任何失败断言/非零退出。
 if node --test --test-reporter=tap --test-force-exit process/*.test.mjs >"$SELFTEST/tests.out" 2>&1; then ok "engine tests green"; else bad "engine tests RED ($SELFTEST/tests.out)"; fi

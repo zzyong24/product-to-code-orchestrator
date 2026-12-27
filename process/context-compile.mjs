@@ -40,7 +40,7 @@ const MODULES_WARN_BYTES = 512 * 1024;
 // ---------- 参数 ----------
 function usageError(message) {
   console.error(message);
-  console.error("用法:node context-compile.mjs <task-id> [--out <path>] [--stats-json [<path>]] [--max-bytes <n>] [--strict-budget]");
+  console.error("用法:node context-compile.mjs <task-id> [--intent <name>] [--out <path>] [--stats-json [<path>]] [--max-bytes <n>] [--strict-budget]");
   process.exit(1);
 }
 
@@ -48,11 +48,13 @@ function parseArgs(argv) {
   const options = { taskId: null, outPath: null, statsJson: null, maxBytes: DEFAULT_MAX_BYTES, strictBudget: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--out" || arg === "--max-bytes") {
+    if (arg === "--out" || arg === "--intent" || arg === "--max-bytes") {
       const value = argv[++i];
       if (!value || value.startsWith("--")) usageError(arg + " 缺少参数");
       if (arg === "--out") {
         options.outPath = value;
+      } else if (arg === "--intent") {
+        options.intent = value;
       } else {
         const bytes = Number(value);
         if (!/^\d+$/.test(value) || !Number.isSafeInteger(bytes) || bytes < 1) {
@@ -78,7 +80,7 @@ function parseArgs(argv) {
   return options;
 }
 
-const { taskId, outPath, statsJson, maxBytes, strictBudget } = parseArgs(process.argv.slice(2));
+const { taskId, outPath, statsJson, maxBytes, strictBudget, intent } = parseArgs(process.argv.slice(2));
 
 // ---------- 读看板 ----------
 if (!fs.existsSync(BACKLOG)) {
@@ -566,7 +568,7 @@ function contextReadPlan(controls) {
   }
   const run = spawnSync(
     process.execPath,
-    [CONTEXT_PLAN, "--root", REPO, "--task", taskId, ...(currentStep ? ["--step", currentStep] : []), "--json"],
+    [CONTEXT_PLAN, "--root", REPO, "--task", taskId, ...(intent ? ["--intent", intent] : []), ...(currentStep ? ["--step", currentStep] : []), "--json"],
     { cwd: REPO, encoding: "utf8" },
   );
   if (run.status !== 0) {

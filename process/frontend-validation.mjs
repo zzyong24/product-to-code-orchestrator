@@ -576,7 +576,11 @@ function parseTableRow(line) {
 }
 
 function readAcceptanceRows(backlogFile) {
-  const lines = readFileSync(backlogFile, "utf8").split("\n");
+  return parseAcceptanceRows(readFileSync(backlogFile, "utf8"));
+}
+
+export function parseAcceptanceRows(source) {
+  const lines = source.split("\n");
   const rows = [];
   let columns = null;
   for (let index = 0; index < lines.length; index += 1) {

@@ -724,6 +724,12 @@ test("Task Packet 内嵌同一确定性读取计划，只给路径不灌整篇�
   assert.match(packet, /rules\/product-integrity-rules\.md/);
   assert.equal(packet.length < 8 * 1024, true, `task packet is ${packet.length} bytes`);
   assert.doesNotMatch(packet, /## Product-Integrity Guard[\s\S]{1000}/);
+  const handoff = spawnSync(process.execPath,
+    [path.join(root, "orchestrator", "process", "context-compile.mjs"), "T-001", "--intent", "bug"],
+    { cwd: root, encoding: "utf8" });
+  assert.equal(handoff.status, 0, handoff.stderr);
+  const updated = fs.readFileSync(path.join(root, "orchestrator", "context", "T-001.md"), "utf8");
+  assert.match(updated, /可选工具.*investigate_bug.*必须核对.*real_ui_journey/);
 });
 
 test("relocated project in a spaced directory plans every stage and compiles packets with its local skill path unavailable", (t) => {

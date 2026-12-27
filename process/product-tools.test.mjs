@@ -134,7 +134,7 @@ test("MCP and CLI use the same tools and validate inputs without launching a hos
   const { write, run } = project(t);
   write("x", "untracked\n");
   const listing = JSON.parse(run(["list"]).stdout).tools;
-  assert.deepEqual(listing.map(x => x.name), ["inspect_impact", "review_code", "review_ui"]);
+  assert.equal(new Set(listing.map(x => x.name)).size, 15);
   const request = (id, method, params) => JSON.stringify({ jsonrpc: "2.0", id, method, params });
   const r = run(["--stdio", "--root", "."], [
     request(0, "tools/list"), request(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } }),
@@ -148,10 +148,36 @@ test("MCP and CLI use the same tools and validate inputs without launching a hos
   assert.ok(early.error);
   assert.equal(init.result.protocolVersion, "2025-11-25");
   assert.deepEqual(list.result.tools, listing);
-  assert.ok(listing.every(x => x.annotations.readOnlyHint && !x.annotations.destructiveHint));
+  assert.deepEqual(listing.filter(x => !x.annotations.readOnlyHint).map(x => x.name).sort(), ["refactor_code", "run_tests"]);
+  assert.ok(listing.every(x => x.annotations.readOnlyHint !== x.annotations.destructiveHint));
   assert.equal(JSON.parse(review.result.content[0].text).files[0].path, "x");
   assert.equal(bad.error.code, -32602);
   assert.equal(unknown.error.code, -32602);
   assert.equal(malformed.error.code, -32700);
   assert.deepEqual(ping.result, {});
+});
+
+test("filtered MCP sessions enforce the visible set and do not let a client supply authority", t => {
+  const { run } = project(t);
+  const args = ["--stage","4-build","--intent","bug"];
+  const visible = JSON.parse(run(["list",...args]).stdout).tools;
+  assert.equal(visible[0].name,"investigate_bug");
+  assert.ok(visible.length <= 5 && visible.some(t=>t.name==="run_tests"));
+  const m = (id,method,params={}) => JSON.stringify({ jsonrpc:"2.0",id,method,params });
+  const r = run(["--stdio","--root",".",...args], [
+    m(1,"initialize",{protocolVersion:"2025-11-25",clientInfo:{name:"test",version:"1"},capabilities:{}}),
+    m(undefined,"notifications/initialized"),m(2,"tools/list"),
+    m(3,"tools/call",{name:"review_pr",arguments:{pr:"pr.json"}}),
+    m(4,"tools/call",{name:"run_tests",arguments:{policy:"extra",suite:"unit"}}),
+    m(5,"tools/call",{name:"run_tests",arguments:{suite:"unit"}}),
+    m(6,"tools/call",{name:"run_tests",arguments:{}}),
+  ].join("\n")+"\n");
+  assert.equal(r.status,0,r.stderr);
+  const [,list,hidden,bad,denied,empty]=r.stdout.trim().split("\n").map(JSON.parse);
+  assert.deepEqual(list.result.tools,visible);
+  assert.equal(hidden.error.code,-32602);
+  assert.equal(bad.error.code,-32602);
+  assert.equal(denied.result.isError,true);
+  assert.deepEqual(empty.result.structuredContent.suites,[]);
+  assert.equal(run(["list","--intent","unknown"]).status,1);
 });

@@ -11,13 +11,14 @@ const MAX_HUNKS = 96;
 const hash = data => createHash("sha256").update(data).digest("hex");
 const names = text => text.split("\0").filter(Boolean);
 const diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--ignore-submodules=none"];
+export const sensitivePath = name => /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.ssh|\.aws|\.gnupg|\.kube|credentials(?:\.json)?|id_(?:rsa|ed25519)|[^/]+\.(?:key|pem|p12|pfx))(?=\/|$)/i.test(name);
 export function safePath(name) {
   return typeof name === "string" && name.length > 0 && name.length <= 1024 &&
     !/[\x00-\x1f\x7f\\\uFFFD]/u.test(name) && !path.isAbsolute(name) &&
     !path.win32.isAbsolute(name) && !name.split("/").some(p => !p || p === "." || p === ".." || p.toLowerCase() === ".git");
 }
 
-function repository(root) {
+export function repository(root) {
   const env = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
   for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_EXTERNAL_DIFF"]) delete env[key];
   const flags = ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "diff.suppressBlankEmpty=false"];
@@ -87,6 +88,7 @@ export function changeReview(root, { base = "HEAD", paths, snapshot, anchors, of
   const files = selected.map(file => {
     const item = { path: file, indexed: cached.has(file), unstaged: working.has(file), untracked: untracked.has(file),
       mixed: cached.has(file) && (working.has(file) || untracked.has(file)) };
+    if (sensitivePath(file)) return { ...item, manual: "sensitive path, content withheld" };
     if (unmerged.has(file)) return { ...item, manual: "unmerged index" };
     const name = path.join(root, file);
     let stat;
